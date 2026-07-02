@@ -15,6 +15,11 @@ import { requireApiKey } from "./middleware/auth";
 const app = express();
 const PORT = process.env.PORT ?? 3001;
 
+// Railway (and most PaaS) sits behind one reverse-proxy hop that sets
+// X-Forwarded-For — trust exactly that hop so express-rate-limit keys on the
+// real client IP instead of erroring/treating every request as one bucket.
+app.set("trust proxy", 1);
+
 app.use(helmet());
 app.use(cors(corsOptions));
 app.use(morgan(process.env.NODE_ENV === "production" ? "combined" : "dev"));

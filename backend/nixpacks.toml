@@ -1,0 +1,5 @@
+# better-sqlite3 has no prebuilt binary for this Nixpacks image and falls
+# back to compiling from source via node-gyp, which needs Python + a C
+# toolchain — neither is present in the base Node image by default.
+[phases.setup]
+nixPkgs = ["...", "python3", "gcc", "gnumake"]
