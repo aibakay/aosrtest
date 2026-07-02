@@ -20,7 +20,11 @@
       "Bash(npm create *)",
       "Bash(npm run *)",
       "Skill(run)",
-      "Bash(Start-Process -NoNewWindow -FilePath \"cmd\" -ArgumentList \"/c npm run dev > ../backend.log 2>&1\")"
+      "Bash(Start-Process -NoNewWindow -FilePath \"cmd\" -ArgumentList \"/c npm run dev > ../backend.log 2>&1\")",
+      "Bash(npx vitest *)",
+      "Bash(node -e \"const Database = require\\('better-sqlite3'\\); const db = new Database\\(':memory:'\\); db.pragma\\('journal_mode = WAL'\\); console.log\\('OK', db.pragma\\('journal_mode', {simple:true}\\)\\);\")",
+      "Bash(npx ts-node *)",
+      "Bash(node -e ' *)"
     ]
   }
 }

@@ -11,6 +11,7 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { useToast } from "../components/ui/Toast";
 import { ObjectFieldsForm } from "../components/ObjectFieldsForm";
+import { actWord, formatDate } from "../utils/formatters";
 
 const emptyForm: RegistryInput = { name: "", objectName: "", objectFields: {} };
 
@@ -220,20 +221,4 @@ export default function RegistriesPage() {
       />
     </div>
   );
-}
-
-function actWord(n: number): string {
-  if (n % 100 >= 11 && n % 100 <= 19) return "актов";
-  const r = n % 10;
-  if (r === 1) return "акт";
-  if (r >= 2 && r <= 4) return "акта";
-  return "актов";
-}
-
-function formatDate(iso: string): string {
-  try {
-    return new Date(iso).toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric" });
-  } catch {
-    return iso;
-  }
 }

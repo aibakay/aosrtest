@@ -1,4 +1,4 @@
-import fs from "fs";
+import fs from "fs/promises";
 import PizZip from "pizzip";
 import { GenerateRequest } from "../types";
 import { getTemplatePath, splitDate } from "./templateService";
@@ -18,11 +18,13 @@ export interface GenerateResult {
   fileName: string;
   registryBuffer?: Buffer;
   registryFileName?: string;
+  /** Bookmarks that exist in the template but couldn't be written (see bookmarkFiller.ts). */
+  skippedFields?: string[];
 }
 
-export function generateDocument(req: GenerateRequest): GenerateResult {
+export async function generateDocument(req: GenerateRequest): Promise<GenerateResult> {
   const templatePath = getTemplatePath(req.templateCode);
-  const content = fs.readFileSync(templatePath);
+  const content = await fs.readFile(templatePath);
   const zip = new PizZip(content);
 
   const data = {
@@ -40,22 +42,12 @@ export function generateDocument(req: GenerateRequest): GenerateResult {
     if (bookmarkKey) {
       data[bookmarkKey] = "Согласно реестру документов, подтверждающих качество (прилагается)";
     }
-  } else if (attachments.length > 0) {
-    // Auto-number attachment lines (1. … 2. …) for ≤5 items
-    const bookmarkKey = attachmentBookmarkKey(data);
-    if (bookmarkKey) {
-      data[bookmarkKey] = attachments.map((item, i) => `${i + 1}. ${item}`).join("\n");
-    }
-  }
-
-  if (attachments.length > REGISTRY_THRESHOLD) {
 
     const actNumber = data["Номер_акта"] ?? data["номер_акта"] ?? "";
     const actDate =
       data["Дата_акта_picker"] ??
       data["Дата_акта"] ??
-      [data["день_а"], data["месяц_а"], data["год_а"]].filter(Boolean).join(" ") ??
-      "";
+      [data["день_а"], data["месяц_а"], data["год_а"]].filter(Boolean).join(" ");
     const objectName = data["Наименование_объекта"] ?? "";
 
     registryBuffer = generateQualityRegistry({
@@ -67,21 +59,37 @@ export function generateDocument(req: GenerateRequest): GenerateResult {
 
     const safeName = req.templateCode.replace(/[^\wЀ-ӿ-]/g, "_");
     registryFileName = `Реестр_документов_${safeName}_${Date.now()}.docx`;
+  } else if (attachments.length > 0) {
+    // Auto-number attachment lines (1. … 2. …) for ≤5 items
+    const bookmarkKey = attachmentBookmarkKey(data);
+    if (bookmarkKey) {
+      data[bookmarkKey] = attachments.map((item, i) => `${i + 1}. ${item}`).join("\n");
+    }
   }
   // ─────────────────────────────────────────────────────────────────────────
 
   const docFile = zip.file("word/document.xml");
   if (!docFile) throw new Error("Неверный формат шаблона: не найден word/document.xml");
 
-  let xml = docFile.asText();
-  xml = fillBookmarks(xml, data);
-  zip.file("word/document.xml", xml);
+  const fillResult = fillBookmarks(docFile.asText(), data);
+  zip.file("word/document.xml", fillResult.xml);
+  if (fillResult.skipped.length > 0) {
+    console.warn(
+      `[generatorService] ${req.templateCode}: не удалось заполнить закладки: ${fillResult.skipped.join(", ")}`
+    );
+  }
 
   const safeName = req.templateCode.replace(/[^\wЀ-ӿ-]/g, "_");
   const fileName = `${safeName}_${Date.now()}.docx`;
   const buffer = zip.generate({ type: "nodebuffer", compression: "DEFLATE" });
 
-  return { buffer, fileName, registryBuffer, registryFileName };
+  return {
+    buffer,
+    fileName,
+    registryBuffer,
+    registryFileName,
+    skippedFields: fillResult.skipped.length > 0 ? fillResult.skipped : undefined,
+  };
 }
 
 function expandDates(data: Record<string, string>): Record<string, string> {

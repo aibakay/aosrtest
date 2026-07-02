@@ -6,8 +6,28 @@
  * bookmarkStart and bookmarkEnd and replace its text. If the run has
  * formatting (w:rPr), we keep it; only the text changes.
  */
+import { escapeXml } from "../utils/xml";
 
-export function fillBookmarks(xml: string, data: Record<string, string>): string {
+export interface FillResult {
+  xml: string;
+  /** Bookmark names that existed in the document and were successfully filled. */
+  filled: string[];
+  /**
+   * Bookmark names that DO exist in the document but couldn't be filled
+   * (malformed bookmarkStart/End pair, or no <w:t> run inside the range —
+   * e.g. a collapsed bookmark). This is the real "silent data loss" case.
+   *
+   * Deliberately excludes data keys with no matching bookmark at all — that's
+   * expected and harmless by design (e.g. additive Приказ_* keys that only
+   * apply to templates with a matching bookmark, see orderDirectiveMapping.ts).
+   */
+  skipped: string[];
+}
+
+export function fillBookmarks(xml: string, data: Record<string, string>): FillResult {
+  const filled: string[] = [];
+  const skipped: string[] = [];
+
   for (const [name, value] of Object.entries(data)) {
     if (value === undefined || value === null) continue;
 
@@ -16,22 +36,30 @@ export function fillBookmarks(xml: string, data: Record<string, string>): string
       `<w:bookmarkStart[^>]*w:name="${escapeRegex(name)}"[^/]*/>`
     );
     const startMatch = startRe.exec(xml);
-    if (!startMatch) continue;
+    if (!startMatch) continue; // no such bookmark in this template — not an error
 
     // Extract id from bookmarkStart
     const idMatch = /w:id="(\d+)"/.exec(startMatch[0]);
-    if (!idMatch) continue;
+    if (!idMatch) {
+      skipped.push(name);
+      continue;
+    }
     const id = idMatch[1];
 
     const endTag = `<w:bookmarkEnd w:id="${id}"/>`;
     const endIdx = xml.indexOf(endTag, startMatch.index);
-    if (endIdx === -1) continue;
+    if (endIdx === -1) {
+      skipped.push(name);
+      continue;
+    }
 
     const segment = xml.slice(startMatch.index, endIdx + endTag.length);
 
     // Replace the first <w:t>…</w:t> found in this segment.
     // For multi-line values (containing \n), inject <w:br/> between lines.
+    let replaced = false;
     const newSegment = segment.replace(/<w:t(\s[^>]*)?>.*?<\/w:t>/, (_match, _attrs) => {
+      replaced = true;
       const lines = value.split("\n");
       if (lines.length === 1) {
         const safe = escapeXml(value);
@@ -49,20 +77,19 @@ export function fillBookmarks(xml: string, data: Record<string, string>): string
         .join("");
     });
 
+    if (!replaced) {
+      // Bookmark range has no <w:t> run to write into (e.g. collapsed bookmark).
+      skipped.push(name);
+      continue;
+    }
+
     xml = xml.slice(0, startMatch.index) + newSegment + xml.slice(endIdx + endTag.length);
+    filled.push(name);
   }
-  return xml;
+
+  return { xml, filled, skipped };
 }
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function escapeXml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
 }

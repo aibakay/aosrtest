@@ -15,10 +15,13 @@ const MONTHS_RU = [
 export function splitDate(isoDate: string, day: string, month: string, year: string): Record<string, string> {
   const d = new Date(isoDate);
   if (isNaN(d.getTime())) return { [day]: "", [month]: "", [year]: "" };
+  // Date-only ISO strings ("YYYY-MM-DD") parse as UTC midnight per spec — read
+  // them back with UTC getters too, so the calendar date doesn't shift by a
+  // day on a server running in a negative-UTC-offset timezone.
   return {
-    [day]:   String(d.getDate()).padStart(2, "0"),
-    [month]: MONTHS_RU[d.getMonth() + 1],
-    [year]:  String(d.getFullYear()),
+    [day]:   String(d.getUTCDate()).padStart(2, "0"),
+    [month]: MONTHS_RU[d.getUTCMonth() + 1],
+    [year]:  String(d.getUTCFullYear()),
   };
 }
 
@@ -107,8 +110,10 @@ export function loadTemplates(): TemplateDef[] {
     return { code, title: meta.title, description: meta.description, fields };
   });
 
-  // Sort by known order, then alphabetically
-  const ORDER = ["АОСР","АОСР3","АОСР_старый","АООК","АООК_старый","АОУСИТО","АРООКС","АОГРОКС","АВК","АГИ","АИИО","АПрОб","ОтЭфД","Пролив","Промывка"];
+  // Sort by the display order already encoded in TEMPLATE_TITLES' key order
+  // (single source of truth — avoids maintaining a second duplicate list),
+  // then alphabetically for any template not listed there.
+  const ORDER = Object.keys(TEMPLATE_TITLES);
   templates.sort((a, b) => {
     const ia = ORDER.indexOf(a.code);
     const ib = ORDER.indexOf(b.code);
@@ -122,7 +127,12 @@ export function loadTemplates(): TemplateDef[] {
   return templates;
 }
 
+export function isValidTemplateCode(code: string): boolean {
+  return loadTemplates().some((t) => t.code === code);
+}
+
 export function getTemplatePath(code: string): string {
+  if (!isValidTemplateCode(code)) throw new Error(`Шаблон не найден: ${code}`);
   const p = path.join(TEMPLATES_DIR, `${code}.docx`);
   if (!fs.existsSync(p)) throw new Error(`Шаблон не найден: ${code}`);
   return p;

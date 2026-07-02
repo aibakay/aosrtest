@@ -9,12 +9,67 @@
 |---|---|
 | Frontend | https://frontend-chi-blush-17.vercel.app |
 | Backend API (используется фронтендом) | https://jubilant-unity-production-cdbb.up.railway.app |
-| Backend (зеркало на Vercel) | https://backend-pi-ashy-93.vercel.app |
 
-Бэкенд задеплоен на **Railway** (основной, хранит `backend/data/*.json`) и
-продублирован на **Vercel** (`backend/vercel.json`). Фронтенд — на **Vercel**
+Бэкенд задеплоен на **Railway** (единственная цель деплоя — хранит данные
+в SQLite, см. «Хранилище данных» ниже; serverless-платформы вроде Vercel не
+подходят для файлового SQLite без persistent-диска). Фронтенд — на **Vercel**
 (`frontend/vercel.json`); адрес backend задаётся через `VITE_API_URL`
-(см. `frontend/src/api/*.ts`).
+(см. `frontend/src/api/base.ts`).
+
+## Переменные окружения
+
+| Переменная | Где | Назначение |
+|---|---|---|
+| `API_KEY` | backend | Общий ключ доступа к API. **Обязателен в production** — сервер откажется стартовать без него, если `NODE_ENV=production`. Локально можно не задавать. |
+| `FRONTEND_ORIGINS` | backend | Список разрешённых Origin для CORS через запятую (например `https://frontend-chi-blush-17.vercel.app`). По умолчанию разрешены `localhost:5173` и продакшн-фронтенд. |
+| `VITE_API_URL` | frontend | Адрес backend API (например `https://.../api`). |
+| `VITE_API_KEY` | frontend | Тот же ключ, что и `API_KEY` на бэкенде — фронтенд отправляет его в заголовке `X-API-Key`. |
+| `SQLITE_PATH` | backend | Путь к файлу SQLite. По умолчанию `backend/data/app.db` (годится для локальной разработки). **В production обязательно указывать путь внутри подключённого Railway Volume** (например `/app/data/app.db`) — иначе база пишется на эфемерный диск и переживает только до следующего деплоя. |
+
+## Хранилище данных (SQLite)
+
+Справочник приказов/распоряжений и реестры актов хранятся в SQLite
+(`better-sqlite3`), файл — по пути `SQLITE_PATH`. Доступ только через
+интерфейсы `OrderDirectiveRepository`/`RegistryRepository`
+(`backend/src/repositories/*.ts`) — реализации `Sqlite*Repository`; чтобы
+сменить СУБД, достаточно добавить класс с тем же интерфейсом, сервисы и
+роуты не меняются. Включён WAL-режим — параллельные чтения/записи не бьются
+друг с другом.
+
+**Перенос старых JSON-данных**: `npm run migrate:json-to-sqlite` в `backend/`
+читает `backend/data/order-directives.json` / `registries.json` (или
+`--data-dir <path>` на другую папку) и переносит их в SQLite; безопасно
+запускать повторно. При первом старте сервера с пустой базой также
+срабатывает автоимпорт, если старые JSON-файлы ещё лежат на диске (см.
+`backend/src/db/index.ts`) — но полагаться только на него для боевых данных
+не стоит (см. чек-лист ниже).
+
+> ⚠️ **Перед деплоем этого изменения на Railway** (переход с JSON на SQLite)
+> обязательно, в этом порядке:
+> 1. Снять бэкап текущих боевых данных — открыть (с заголовком `X-API-Key`)
+>    `GET /api/order-directives` и `GET /api/registries` на текущем проде и
+>    сохранить ответы локально.
+> 2. В Railway dashboard подключить к backend-сервису persistent **Volume**
+>    (volumes нельзя объявить в `railway.json` — только через dashboard или
+>    `railway volume add`), смонтировать на `/app/data` (проверить фактический
+>    working directory приложения по логам сборки Nixpacks).
+> 3. Задать переменную `SQLITE_PATH=/app/data/app.db` в настройках сервиса.
+> 4. Только после этого — деплоить. После деплоя свериться с бэкапом из шага 1
+>    и сделать пробный рестарт сервиса, чтобы убедиться, что данные его
+>    переживают.
+
+## Диагностика заполнения (X-Skipped-Fields)
+
+Если у закладки в шаблоне повреждена структура (нет `bookmarkEnd`, пустой
+диапазон без текста) — значение молча потерялось бы. Теперь `fillBookmarks`
+(`backend/src/services/bookmarkFiller.ts`) различает «закладки нет в этом
+шаблоне» (норма — например аддитивные ключи приказов) и «закладка есть, но
+записать не удалось» (реальная проблема). Во втором случае:
+- сервер логирует предупреждение;
+- ответ на `POST /api/documents/generate` и `POST /api/registries/:id/generate`
+  содержит заголовок `X-Skipped-Fields` (URL- и JSON-encoded список имён
+  закладок, для пакетной генерации — по актам);
+- фронтенд показывает предупреждение с человекочитаемыми названиями полей.
 
 ## Запуск локально
 
@@ -24,6 +79,7 @@ cd backend
 npm install
 npm run dev
 # запускается на http://localhost:3001
+# без переменной API_KEY (в dev) аутентификация отключена
 ```
 
 ### Frontend
@@ -66,17 +122,16 @@ npm run dev
   подстановка работает независимо от клиента.
 - Кнопка «Сформировать реестр» генерирует все акты реестра + сводную таблицу
   реестра одним `.zip`.
-- **Где хранятся**: `backend/data/registries.json`, через
-  `RegistryRepository` (тот же JSON-репозиторий-паттерн, что и у приказов).
+- **Где хранятся**: SQLite (`RegistryRepository` → `SqliteRegistryRepository`),
+  см. «Хранилище данных» выше.
 
 ## Приказы и распоряжения
 
 Справочник приказов/распоряжений на ответственных лиц с автоподбором по дате
 окончания работ.
 
-- **Где хранятся**: `backend/data/order-directives.json`. Доступ через интерфейс
-  `OrderDirectiveRepository` — JSON легко заменить на PostgreSQL/SQLite (добавить
-  класс с тем же интерфейсом, сервис/роуты не меняются).
+- **Где хранятся**: SQLite (`OrderDirectiveRepository` → `SqliteOrderDirectiveRepository`),
+  см. «Хранилище данных» выше.
 - **Автоподбор**: документ действует на дату `D`, если `isActive` И
   `validFrom ≤ D` И (`validTo` пусто ИЛИ `validTo ≥ D`). На каждую роль берётся
   самый свежий по `validFrom`; при нескольких совпадениях — предупреждение и
@@ -87,8 +142,7 @@ npm run dev
 - **Word**: выбранные документы мапятся в ключи `Приказ_<Роль>[_ФИО|_Должность|_Документ]`.
   В текущих шаблонах выделенных закладок под приказы нет — значения подставятся
   после добавления соответствующей закладки в шаблон (подробно — `docs/TEMPLATES.md`).
-- **Ограничения сейчас**: хранилище — один JSON-файл (без конкурентных блокировок);
-  закладки под приказы в шаблонах не предусмотрены (см. выше).
+- **Ограничения сейчас**: закладки под приказы в шаблонах не предусмотрены (см. выше).
 
 ## API
 
@@ -141,9 +195,11 @@ backend/
       orderDirectiveService.ts— подбор действующих приказов/распоряжений по дате
       qualityRegistryService.ts — реестр документов, подтверждающих качество (>5 приложений)
       registryDocxService.ts  — сводная таблица реестра актов в .docx
-    repositories/             — JSON-репозитории (order-directives, registries)
+    repositories/             — SQLite-репозитории (order-directives, registries)
+    db/                       — bootstrap SQLite (схема, WAL, автоимпорт legacy JSON)
     config/templates.ts       — метаданные полей (label, type, group)
-  data/                       — JSON-хранилище (приказы, реестры актов)
+  scripts/migrateJsonToSqlite.ts — разовый перенос старых JSON в SQLite
+  data/                       — файл SQLite (app.db) + legacy JSON (если остались)
   templates/                  — рабочие копии Word-шаблонов
   output/                     — сгенерированные файлы
 
@@ -172,7 +228,7 @@ docs/                         — анализ, архитектура, QA
 
 ## Технологии
 
-- **Backend**: Node.js, Express, TypeScript, pizzip (docx как zip)
+- **Backend**: Node.js, Express, TypeScript, pizzip (docx как zip), better-sqlite3
 - **Frontend**: React, TypeScript, Vite, Tailwind CSS
 - **Генерация**: прямая правка `word/document.xml` (заполнение Word Bookmarks)
 - **Деплой**: Railway (backend, основной) + Vercel (frontend и зеркало backend)
@@ -180,5 +236,3 @@ docs/                         — анализ, архитектура, QA
 ## Ограничения (вне MVP)
 - PDF-экспорт — не реализован.
 - Копирование вложенных файлов (схем, протоколов) — не реализовано.
-- Хранилище данных (приказы, реестры) — JSON-файлы без конкурентных блокировок,
-  достаточно для одного пользователя/малой команды.

@@ -42,6 +42,12 @@ export function Link({
       href={to}
       className={className}
       onClick={(e) => {
+        // Let the browser handle "open in new tab" gestures (Ctrl/Cmd/middle
+        // click) and modified clicks normally instead of hijacking them into
+        // an in-page SPA navigation.
+        if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+          return;
+        }
         e.preventDefault();
         navigate(to);
       }}

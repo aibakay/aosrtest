@@ -7,6 +7,7 @@ import { navigate } from "../router";
 import { Card } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { Spinner } from "../components/ui/Spinner";
+import { actLabel, formatDate } from "../utils/formatters";
 
 interface RecentAct {
   act: ActEntry;
@@ -82,21 +83,6 @@ function QuickAction({
   );
 }
 
-function actLabel(act: ActEntry): string {
-  const candidates = [
-    act.data["Номер_акта"],
-    act.data["Наименование_объекта"] ?? act.data["Наим_объект"],
-  ].filter(Boolean);
-  return candidates.slice(0, 2).join(" · ");
-}
-
-function formatDate(iso: string): string {
-  try {
-    return new Date(iso).toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric" });
-  } catch {
-    return iso;
-  }
-}
 
 export default function DashboardPage() {
   const [templates, setTemplates] = useState<TemplateDef[] | null>(null);

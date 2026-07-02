@@ -1,4 +1,4 @@
-import { usePath } from "./router";
+import { usePath, Link } from "./router";
 import { Header } from "./components/layout/Header";
 import type { NavItem } from "./components/layout/NavTabs";
 import DashboardPage from "./pages/DashboardPage";
@@ -6,6 +6,18 @@ import GeneratorPage from "./pages/GeneratorPage";
 import OrderDirectivesPage from "./pages/OrderDirectivesPage";
 import RegistriesPage from "./pages/RegistriesPage";
 import RegistryPage from "./pages/RegistryPage";
+
+function NotFoundPage() {
+  return (
+    <div className="flex flex-col items-center gap-3 py-16 text-center">
+      <h2 className="text-xl font-semibold text-ink-900">Страница не найдена</h2>
+      <p className="text-sm text-ink-500">Такого адреса нет в приложении.</p>
+      <Link to="/" className="text-sm font-medium text-brand-600 hover:underline">
+        На главную →
+      </Link>
+    </div>
+  );
+}
 
 const DashboardIcon = (
   <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
@@ -34,7 +46,8 @@ export default function App() {
   const isOrders = path.startsWith("/order-directives");
   const isRegistries = path.startsWith("/registries");
   const isGenerator = path.startsWith("/generator");
-  const isDashboard = !isOrders && !isRegistries && !isGenerator;
+  const isDashboard = path === "/";
+  const isKnownRoute = isOrders || isRegistries || isGenerator || isDashboard;
 
   // Extract registry id from /registries/:id
   const registryMatch = path.match(/^\/registries\/([^/]+)/);
@@ -57,6 +70,7 @@ export default function App() {
         {isRegistries && !registryId && <RegistriesPage />}
         {isGenerator && <GeneratorPage />}
         {isDashboard && <DashboardPage />}
+        {!isKnownRoute && <NotFoundPage />}
       </main>
     </div>
   );

@@ -1,12 +1,5 @@
 import type { Registry, RegistryInput, ActEntryInput } from "../types";
-
-const BASE = (
-  (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") ??
-  (import.meta.env.PROD
-    ? "https://jubilant-unity-production-cdbb.up.railway.app/api"
-    : "/api")
-);
-const URL_BASE = `${BASE}/registries`;
+import { apiFetch, parseSkippedFieldsHeader } from "./base";
 
 async function parseError(res: Response): Promise<string> {
   const err = await res.json().catch(() => ({ error: "Неизвестная ошибка" }));
@@ -14,19 +7,19 @@ async function parseError(res: Response): Promise<string> {
 }
 
 export async function fetchRegistries(): Promise<Registry[]> {
-  const res = await fetch(URL_BASE);
+  const res = await apiFetch("/registries");
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
 export async function fetchRegistry(id: string): Promise<Registry> {
-  const res = await fetch(`${URL_BASE}/${id}`);
+  const res = await apiFetch(`/registries/${id}`);
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
 export async function createRegistry(input: RegistryInput): Promise<Registry> {
-  const res = await fetch(URL_BASE, {
+  const res = await apiFetch("/registries", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
@@ -39,7 +32,7 @@ export async function updateRegistry(
   id: string,
   input: Partial<RegistryInput>
 ): Promise<Registry> {
-  const res = await fetch(`${URL_BASE}/${id}`, {
+  const res = await apiFetch(`/registries/${id}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
@@ -49,7 +42,7 @@ export async function updateRegistry(
 }
 
 export async function deleteRegistry(id: string): Promise<void> {
-  const res = await fetch(`${URL_BASE}/${id}`, { method: "DELETE" });
+  const res = await apiFetch(`/registries/${id}`, { method: "DELETE" });
   if (!res.ok) throw new Error(await parseError(res));
 }
 
@@ -57,7 +50,7 @@ export async function addAct(
   registryId: string,
   input: ActEntryInput
 ): Promise<Registry> {
-  const res = await fetch(`${URL_BASE}/${registryId}/acts`, {
+  const res = await apiFetch(`/registries/${registryId}/acts`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
@@ -71,7 +64,7 @@ export async function updateAct(
   actId: string,
   input: Partial<ActEntryInput>
 ): Promise<Registry> {
-  const res = await fetch(`${URL_BASE}/${registryId}/acts/${actId}`, {
+  const res = await apiFetch(`/registries/${registryId}/acts/${actId}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
@@ -84,15 +77,22 @@ export async function deleteAct(
   registryId: string,
   actId: string
 ): Promise<Registry> {
-  const res = await fetch(`${URL_BASE}/${registryId}/acts/${actId}`, {
+  const res = await apiFetch(`/registries/${registryId}/acts/${actId}`, {
     method: "DELETE",
   });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
-export async function generateRegistry(registryId: string): Promise<Blob> {
-  const res = await fetch(`${URL_BASE}/${registryId}/generate`, { method: "POST" });
+export interface GenerateRegistryResult {
+  blob: Blob;
+  /** actId → skipped bookmark names, only for acts that had any. */
+  skippedByAct: Record<string, string[]> | null;
+}
+
+export async function generateRegistry(registryId: string): Promise<GenerateRegistryResult> {
+  const res = await apiFetch(`/registries/${registryId}/generate`, { method: "POST" });
   if (!res.ok) throw new Error(await parseError(res));
-  return res.blob();
+  const skippedByAct = parseSkippedFieldsHeader<Record<string, string[]>>(res);
+  return { blob: await res.blob(), skippedByAct };
 }

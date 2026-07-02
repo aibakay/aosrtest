@@ -1,14 +1,8 @@
 import type { TemplateDef, SelectedOrderDirective } from "../types";
-
-const BASE = (
-  (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") ??
-  (import.meta.env.PROD
-    ? "https://jubilant-unity-production-cdbb.up.railway.app/api"
-    : "/api")
-);
+import { apiFetch, parseSkippedFieldsHeader } from "./base";
 
 export async function fetchTemplates(): Promise<TemplateDef[]> {
-  const res = await fetch(`${BASE}/templates`);
+  const res = await apiFetch("/templates");
   if (!res.ok) throw new Error(`Ошибка загрузки шаблонов: ${res.status}`);
   return res.json();
 }
@@ -19,6 +13,8 @@ export interface GenerateResult {
   fileName: string;
   /** true when the response is a ZIP bundle (act + quality registry). */
   isBundle: boolean;
+  /** Bookmarks that exist in the template but could not be filled — see X-Skipped-Fields. */
+  skippedFields: string[] | null;
 }
 
 export async function generateDocument(
@@ -26,7 +22,7 @@ export async function generateDocument(
   data: Record<string, string>,
   orderDirectives?: SelectedOrderDirective[]
 ): Promise<GenerateResult> {
-  const res = await fetch(`${BASE}/documents/generate`, {
+  const res = await apiFetch("/documents/generate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ templateCode, data, orderDirectives }),
@@ -50,7 +46,9 @@ export async function generateDocument(
     try { fileName = decodeURIComponent(fnMatch[1]); } catch { /* keep default */ }
   }
 
-  return { blob: await res.blob(), fileName, isBundle };
+  const skippedFields = parseSkippedFieldsHeader<string[]>(res);
+
+  return { blob: await res.blob(), fileName, isBundle, skippedFields };
 }
 
 export function downloadBlob(blob: Blob, filename: string) {

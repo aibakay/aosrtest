@@ -3,6 +3,7 @@ import type { OrderDirective, OrderDirectiveInput } from "../types";
 import { ORDER_ROLES } from "../types";
 import { Input, Select, Textarea } from "./ui/Input";
 import { Button } from "./ui/Button";
+import { useModalA11y } from "../hooks/useModalA11y";
 
 interface Props {
   initial?: OrderDirective | null;
@@ -34,6 +35,7 @@ export function OrderDirectiveForm({ initial, onCancel, onSave }: Props) {
   );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const containerRef = useModalA11y<HTMLFormElement>(true, onCancel);
 
   const set = (patch: Partial<OrderDirectiveInput>) => setV((p) => ({ ...p, ...patch }));
 
@@ -57,11 +59,15 @@ export function OrderDirectiveForm({ initial, onCancel, onSave }: Props) {
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink-900/40 p-4">
       <form
+        ref={containerRef}
         onSubmit={submit}
-        className="my-8 w-full max-w-2xl rounded-xl bg-white shadow-xl"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="order-directive-form-title"
+        className="my-8 w-full max-w-2xl rounded-xl bg-white shadow-xl outline-none"
       >
         <div className="flex items-center justify-between border-b border-ink-200 px-6 py-4">
-          <h3 className="text-lg font-semibold text-ink-900">
+          <h3 id="order-directive-form-title" className="text-lg font-semibold text-ink-900">
             {initial ? "Редактировать запись" : "Добавить приказ / распоряжение"}
           </h3>
           <button type="button" onClick={onCancel} className="text-ink-400 hover:text-ink-600">✕</button>

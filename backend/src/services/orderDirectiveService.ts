@@ -67,9 +67,15 @@ export function createDirective(input: OrderDirectiveInput): OrderDirective {
 
 export function updateDirective(
   id: string,
-  input: OrderDirectiveInput
+  input: Partial<OrderDirectiveInput>
 ): OrderDirective | undefined {
-  return repo.update(id, normalize(input));
+  const current = repo.getById(id);
+  if (!current) return undefined;
+  // Merge onto the existing record before normalizing, so a client that
+  // omits optional fields (e.g. sends only the ones it's editing) doesn't
+  // silently blank them out — normalize()'s "?? ''" defaults would otherwise
+  // wipe every field the caller didn't explicitly include.
+  return repo.update(id, normalize({ ...current, ...input }));
 }
 
 /** Soft-delete: deactivate instead of removing, unless hard=true. */

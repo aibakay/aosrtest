@@ -1,4 +1,5 @@
 import PizZip from "pizzip";
+import { escapeXml as esc } from "../utils/xml";
 
 export interface RegistryMeta {
   actNumber: string;
@@ -51,14 +52,6 @@ export function attachmentBookmarkKey(data: Record<string, string>): string | nu
 }
 
 // ── Word XML helpers ──────────────────────────────────────────────────────────
-
-function esc(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 function para(text: string, bold = false, size = 24, center = false): string {
   const jc = center ? `<w:jc w:val="center"/>` : "";

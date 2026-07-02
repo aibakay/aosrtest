@@ -155,32 +155,36 @@ export default function OrderDirectivesPage() {
         <div className="mb-4 rounded-lg border border-danger-500/30 bg-danger-50 p-3 text-sm text-danger-700">{error}</div>
       )}
 
-      {/* Table */}
-      <div className="overflow-x-auto rounded-xl border border-ink-200 bg-white">
-        <table className="min-w-full divide-y divide-ink-200 text-sm">
-          <thead className="bg-ink-50 text-left text-xs uppercase tracking-wide text-ink-500">
-            <tr>
-              <th className="px-4 py-3">Тип</th>
-              <th className="px-4 py-3">Номер / дата</th>
-              <th className="px-4 py-3">Роль</th>
-              <th className="px-4 py-3">Ответственное лицо</th>
-              <th className="px-4 py-3">Организация</th>
-              <th className="px-4 py-3">Действие</th>
-              <th className="px-4 py-3">Статус</th>
-              <th className="px-4 py-3"></th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-ink-100">
-            {loading ? (
+      {/* Loading / empty states shared by both layouts */}
+      {loading && (
+        <div className="flex items-center justify-center gap-2 rounded-xl border border-ink-200 bg-white py-8 text-sm text-ink-400">
+          <Spinner /> Загрузка...
+        </div>
+      )}
+      {!loading && filtered.length === 0 && (
+        <div className="rounded-xl border border-ink-200 bg-white py-8 text-center text-sm text-ink-400">
+          Записей не найдено
+        </div>
+      )}
+
+      {/* Table — desktop/tablet */}
+      {!loading && filtered.length > 0 && (
+        <div className="hidden overflow-x-auto rounded-xl border border-ink-200 bg-white md:block">
+          <table className="min-w-full divide-y divide-ink-200 text-sm">
+            <thead className="bg-ink-50 text-left text-xs uppercase tracking-wide text-ink-500">
               <tr>
-                <td colSpan={8} className="px-4 py-8 text-center text-ink-400">
-                  <span className="inline-flex items-center gap-2"><Spinner /> Загрузка...</span>
-                </td>
+                <th className="px-4 py-3">Тип</th>
+                <th className="px-4 py-3">Номер / дата</th>
+                <th className="px-4 py-3">Роль</th>
+                <th className="px-4 py-3">Ответственное лицо</th>
+                <th className="px-4 py-3">Организация</th>
+                <th className="px-4 py-3">Действие</th>
+                <th className="px-4 py-3">Статус</th>
+                <th className="px-4 py-3"></th>
               </tr>
-            ) : filtered.length === 0 ? (
-              <tr><td colSpan={8} className="px-4 py-8 text-center text-ink-400">Записей не найдено</td></tr>
-            ) : (
-              filtered.map((i) => (
+            </thead>
+            <tbody className="divide-y divide-ink-100">
+              {filtered.map((i) => (
                 <tr key={i.id} className={i.isActive ? "" : "bg-ink-50/60 text-ink-400"}>
                   <td className="px-4 py-3 whitespace-nowrap">
                     {i.type === "directive" ? "Распоряжение" : "Приказ"}
@@ -214,11 +218,69 @@ export default function OrderDirectivesPage() {
                     )}
                   </td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Cards — mobile */}
+      {!loading && filtered.length > 0 && (
+        <div className="flex flex-col gap-3 md:hidden">
+          {filtered.map((i) => (
+            <div
+              key={i.id}
+              className={[
+                "rounded-xl border border-ink-200 bg-white p-4",
+                i.isActive ? "" : "bg-ink-50/60 text-ink-400",
+              ].join(" ")}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="font-medium text-ink-900">
+                    {i.type === "directive" ? "Распоряжение" : "Приказ"} № {i.number}
+                  </p>
+                  <p className="text-xs text-ink-400">{i.date}</p>
+                </div>
+                {i.isActive ? <Badge tone="success">активна</Badge> : <Badge tone="neutral">неактивна</Badge>}
+              </div>
+              <dl className="mt-3 space-y-1.5 text-sm">
+                <div className="flex justify-between gap-3">
+                  <dt className="text-ink-400">Роль</dt>
+                  <dd className="text-right text-ink-700">{i.role}</dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-ink-400">Лицо</dt>
+                  <dd className="text-right text-ink-700">
+                    {i.responsiblePersonName || "—"}
+                    {i.responsiblePersonPosition && (
+                      <span className="block text-xs text-ink-400">{i.responsiblePersonPosition}</span>
+                    )}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-ink-400">Организация</dt>
+                  <dd className="text-right text-ink-700">{i.organization || "—"}</dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-ink-400">Действие</dt>
+                  <dd className="text-right text-ink-700">{i.validFrom} — {i.validTo || "бессрочно"}</dd>
+                </div>
+              </dl>
+              <div className="mt-3 flex justify-end gap-1 border-t border-ink-100 pt-3">
+                <Button variant="ghost" size="sm" onClick={() => { setEditing(i); setShowForm(true); }}>
+                  Изменить
+                </Button>
+                {i.isActive && (
+                  <Button variant="danger-ghost" size="sm" onClick={() => setConfirmTarget(i)}>
+                    Деактивировать
+                  </Button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       <p className="mt-3 text-xs text-ink-400">
         Показано {filtered.length} из {items.length}

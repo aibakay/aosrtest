@@ -12,6 +12,7 @@ import { ListItemCard } from "../components/ui/ListItemCard";
 import { EmptyState } from "../components/ui/EmptyState";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { useToast } from "../components/ui/Toast";
+import { actWord, formatDate, actLabel } from "../utils/formatters";
 
 interface Props {
   registryId: string;
@@ -125,10 +126,19 @@ export default function RegistryPage({ registryId }: Props) {
     if (!registry) return;
     setGeneratingAll(true);
     try {
-      const blob = await generateRegistry(registryId);
+      const { blob, skippedByAct } = await generateRegistry(registryId);
       const safeRegName = registry.name.replace(/[^\wА-яЁё\s-]/g, "_").trim() || "реестр";
       const today = new Date().toISOString().slice(0, 10);
       downloadBlob(blob, `${safeRegName}_${today}.zip`);
+      if (skippedByAct && Object.keys(skippedByAct).length > 0) {
+        const affected = Object.keys(skippedByAct)
+          .map((actId) => templates.find((t) => t.code === registry.items.find((a) => a.id === actId)?.templateCode)?.title ?? actId)
+          .join(", ");
+        toast.show(
+          `В некоторых актах (${affected}) не удалось заполнить часть полей — проверьте документы вручную.`,
+          "error"
+        );
+      }
     } catch (e) {
       toast.show(String(e), "error");
     } finally {
@@ -143,6 +153,12 @@ export default function RegistryPage({ registryId }: Props) {
     try {
       const result = await generateDocument(act.templateCode, act.data, act.orderDirectives ?? []);
       downloadBlob(result.blob, result.fileName);
+      if (result.skippedFields?.length) {
+        const labels = result.skippedFields
+          .map((name) => tmpl.fields.find((f) => f.name === name)?.label ?? name)
+          .join(", ");
+        toast.show(`Не удалось заполнить поля: ${labels} — проверьте документ вручную.`, "error");
+      }
     } catch (e) {
       toast.show(String(e), "error");
     } finally {
@@ -326,29 +342,4 @@ export default function RegistryPage({ registryId }: Props) {
       />
     </div>
   );
-}
-
-function actWord(n: number): string {
-  if (n % 100 >= 11 && n % 100 <= 19) return "актов";
-  const r = n % 10;
-  if (r === 1) return "акт";
-  if (r >= 2 && r <= 4) return "акта";
-  return "актов";
-}
-
-function formatDate(iso: string): string {
-  try {
-    return new Date(iso).toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric" });
-  } catch {
-    return iso;
-  }
-}
-
-function actLabel(act: ActEntry): string {
-  const candidates = [
-    act.data["Номер_акта"],
-    act.data["Наименование_объекта"] ?? act.data["Наим_объект"],
-    act.data["Наименование_работ"] ?? act.data["Наим_работ"],
-  ].filter(Boolean);
-  return candidates.slice(0, 2).join(" · ");
 }

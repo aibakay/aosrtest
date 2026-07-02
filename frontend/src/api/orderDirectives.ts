@@ -3,14 +3,7 @@ import type {
   OrderDirectiveInput,
   ActiveDirectivesResult,
 } from "../types";
-
-const BASE = (
-  (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") ??
-  (import.meta.env.PROD
-    ? "https://jubilant-unity-production-cdbb.up.railway.app/api"
-    : "/api")
-);
-const URL = `${BASE}/order-directives`;
+import { apiFetch } from "./base";
 
 async function parseError(res: Response): Promise<string> {
   const err = await res.json().catch(() => ({ error: "Неизвестная ошибка" }));
@@ -19,13 +12,16 @@ async function parseError(res: Response): Promise<string> {
 }
 
 export async function fetchOrderDirectives(): Promise<OrderDirective[]> {
-  const res = await fetch(URL);
+  const res = await apiFetch("/order-directives");
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
-export async function fetchActiveOnDate(date: string): Promise<ActiveDirectivesResult> {
-  const res = await fetch(`${URL}/active?date=${encodeURIComponent(date)}`);
+export async function fetchActiveOnDate(
+  date: string,
+  signal?: AbortSignal
+): Promise<ActiveDirectivesResult> {
+  const res = await apiFetch(`/order-directives/active?date=${encodeURIComponent(date)}`, { signal });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
@@ -33,7 +29,7 @@ export async function fetchActiveOnDate(date: string): Promise<ActiveDirectivesR
 export async function createOrderDirective(
   input: OrderDirectiveInput
 ): Promise<OrderDirective> {
-  const res = await fetch(URL, {
+  const res = await apiFetch("/order-directives", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
@@ -46,7 +42,7 @@ export async function updateOrderDirective(
   id: string,
   input: OrderDirectiveInput
 ): Promise<OrderDirective> {
-  const res = await fetch(`${URL}/${id}`, {
+  const res = await apiFetch(`/order-directives/${id}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
@@ -57,7 +53,7 @@ export async function updateOrderDirective(
 
 /** Soft-delete (deactivate). Pass hard=true to remove permanently. */
 export async function deleteOrderDirective(id: string, hard = false): Promise<void> {
-  const res = await fetch(`${URL}/${id}${hard ? "?hard=true" : ""}`, {
+  const res = await apiFetch(`/order-directives/${id}${hard ? "?hard=true" : ""}`, {
     method: "DELETE",
   });
   if (!res.ok) throw new Error(await parseError(res));

@@ -6,7 +6,7 @@ import { generateDocument } from "../services/generatorService";
 
 const router = Router();
 
-router.post("/generate", (req: Request, res: Response) => {
+router.post("/generate", async (req: Request, res: Response) => {
   try {
     const body = req.body as GenerateRequest;
     const errors = validate(body);
@@ -15,7 +15,11 @@ router.post("/generate", (req: Request, res: Response) => {
       return;
     }
 
-    const { buffer, fileName, registryBuffer, registryFileName } = generateDocument(body);
+    const { buffer, fileName, registryBuffer, registryFileName, skippedFields } = await generateDocument(body);
+
+    if (skippedFields?.length) {
+      res.setHeader("X-Skipped-Fields", encodeURIComponent(JSON.stringify(skippedFields)));
+    }
 
     if (registryBuffer && registryFileName) {
       // Bundle main document + registry into a single ZIP archive

@@ -127,24 +127,3 @@ export function buildOrderDirectiveData(
   }
   return out;
 }
-
-/**
- * Subset of buildOrderDirectiveData that only returns the standard person
- * bookmark keys (layer 2). Used by the frontend to know which form fields
- * to pre-fill from a selected directive.
- */
-export function getPersonFields(
-  role: string,
-  personName: string,
-  personPosition: string
-): Record<string, string> {
-  const out: Record<string, string> = {};
-  const bm = ROLE_BOOKMARK_MAP[role];
-  if (!bm) return out;
-  if (bm.positionField) out[bm.positionField] = personPosition;
-  if (bm.nameField)     out[bm.nameField]     = personName;
-  if (bm.combinedField) {
-    out[bm.combinedField] = [personPosition, personName].filter(Boolean).join(" ");
-  }
-  return out;
-}

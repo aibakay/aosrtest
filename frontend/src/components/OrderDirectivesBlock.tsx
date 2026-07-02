@@ -43,17 +43,29 @@ export function OrderDirectivesBlock({ workEndDate, onChange, onFieldSuggestions
       onFieldSuggestions(null);
       return;
     }
+    // Guards against a slow, now-stale request overwriting a newer one when
+    // the user changes the date quickly (each keystroke on a date input can
+    // fire this effect before the previous fetch resolves).
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
-    fetchActiveOnDate(workEndDate)
+    fetchActiveOnDate(workEndDate, controller.signal)
       .then((res) => {
         setResult(res);
         const init: Record<string, string> = {};
         for (const g of res.groups) if (g.selected) init[g.role] = g.selected.id;
         setChosen(init);
       })
-      .catch((e) => { setError(String(e)); setResult(null); onFieldSuggestions(null); })
-      .finally(() => setLoading(false));
+      .catch((e) => {
+        if (e instanceof DOMException && e.name === "AbortError") return;
+        setError(String(e));
+        setResult(null);
+        onFieldSuggestions(null);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workEndDate]);
 

@@ -51,13 +51,18 @@ function clearDraft(code: string) {
 }
 
 export function DocumentForm({ template, onSave, initialValues, initialOrderDirectives }: Props) {
+  // Drafts are only relevant to the standalone generator (no onSave callback).
+  // In registry add/edit mode, writing to the shared draft key would silently
+  // overwrite whatever the user has pending on the Generator page.
+  const useDraft = !onSave;
   const [values, setValues] = useState<Record<string, string>>(
-    () => initialValues ?? loadDraft(template.code)
+    () => initialValues ?? (useDraft ? loadDraft(template.code) : {})
   );
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [bundleNotice, setBundleNotice] = useState<string | null>(null);
+  const [skippedFields, setSkippedFields] = useState<string[] | null>(null);
   const [orderDirectives, setOrderDirectives] = useState<SelectedOrderDirective[]>(
     initialOrderDirectives ?? []
   );
@@ -66,10 +71,10 @@ export function DocumentForm({ template, onSave, initialValues, initialOrderDire
   // Stored in a ref so mutation doesn't trigger re-render.
   const autoFilledFields = useRef<Set<string>>(new Set());
 
-  // Persist draft to localStorage on every values change.
+  // Persist draft to localStorage on every values change (standalone generator only).
   useEffect(() => {
-    saveDraft(template.code, values);
-  }, [template.code, values]);
+    if (useDraft) saveDraft(template.code, values);
+  }, [useDraft, template.code, values]);
 
   const hasWorkEndDate = template.fields.some((f) => f.name === "Дата_оконч_picker");
   const workEndDate = values["Дата_оконч_picker"] ?? "";
@@ -137,6 +142,7 @@ export function DocumentForm({ template, onSave, initialValues, initialOrderDire
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setServerError(null);
+    setSkippedFields(null);
     if (!validate()) return;
 
     setLoading(true);
@@ -152,6 +158,9 @@ export function DocumentForm({ template, onSave, initialValues, initialOrderDire
             "Приложений больше 5 — скачан ZIP-архив с актом и реестром документов, подтверждающих качество."
           );
           setTimeout(() => setBundleNotice(null), 8000);
+        }
+        if (result.skippedFields?.length) {
+          setSkippedFields(result.skippedFields);
         }
       }
     } catch (err) {
@@ -232,19 +241,37 @@ export function DocumentForm({ template, onSave, initialValues, initialOrderDire
         </div>
       )}
 
+      {skippedFields && skippedFields.length > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+          ⚠ Документ сформирован, но следующие поля не удалось записать в шаблон
+          (повреждена структура закладки в .docx) — проверьте документ вручную:
+          <ul className="mt-1 list-disc pl-5">
+            {skippedFields.map((name) => (
+              <li key={name}>
+                {template.fields.find((f) => f.name === name)?.label ?? name}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <div className="flex items-center gap-4 flex-wrap">
         <Button type="submit" size="md" loading={loading} icon={onSave ? SaveIcon : GenerateIcon}>
           {loading ? (onSave ? "Сохранение..." : "Генерация...") : onSave ? "Сохранить акт" : "Сформировать документ"}
         </Button>
 
-        {hasDraft && !loading && (
+        {hasDraft && !loading && !onSave && (
           <Button type="button" variant="ghost" onClick={handleClear}>
             Очистить форму
           </Button>
         )}
 
         <span className="text-xs text-ink-400">
-          {hasDraft ? "Черновик сохранён" : "Файл .docx будет скачан автоматически"}
+          {onSave
+            ? "Изменения сохранятся в реестре"
+            : hasDraft
+            ? "Черновик сохранён"
+            : "Файл .docx будет скачан автоматически"}
         </span>
       </div>
     </form>
