@@ -20,9 +20,11 @@ export interface GenerateResult {
 export async function generateDocument(
   templateCode: string,
   data: Record<string, string>,
-  orderDirectives?: SelectedOrderDirective[]
+  orderDirectives?: SelectedOrderDirective[],
+  format?: "docx" | "pdf"
 ): Promise<GenerateResult> {
-  const res = await apiFetch("/documents/generate", {
+  const query = format === "pdf" ? "?format=pdf" : "";
+  const res = await apiFetch(`/documents/generate${query}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ templateCode, data, orderDirectives }),
@@ -37,9 +39,10 @@ export async function generateDocument(
   }
 
   const isBundle = res.headers.get("Content-Type")?.includes("application/zip") ?? false;
+  const isPdf = res.headers.get("Content-Type")?.includes("application/pdf") ?? false;
 
   // Extract filename from Content-Disposition: attachment; filename*=UTF-8''<encoded>
-  let fileName = isBundle ? `Пакет_документов.zip` : `${templateCode}.docx`;
+  let fileName = isBundle ? `Пакет_документов.zip` : `${templateCode}.${isPdf ? "pdf" : "docx"}`;
   const cd = res.headers.get("Content-Disposition") ?? "";
   const fnMatch = cd.match(/filename\*=UTF-8''(.+)/i) ?? cd.match(/filename="?([^";]+)"?/i);
   if (fnMatch) {

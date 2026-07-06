@@ -5,6 +5,7 @@ import { OrderDirectivesBlock } from "./OrderDirectivesBlock";
 import { generateDocument, downloadBlob } from "../api/client";
 import { Card } from "./ui/Card";
 import { Button } from "./ui/Button";
+import { PreviewModal } from "./ui/PreviewModal";
 
 interface Props {
   template: TemplateDef;
@@ -25,6 +26,12 @@ const SaveIcon = (
 const GenerateIcon = (
   <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
     <path fillRule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clipRule="evenodd" />
+  </svg>
+);
+const PreviewIcon = (
+  <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
+    <path d="M10 12a2 2 0 100-4 2 2 0 000 4z" />
+    <path fillRule="evenodd" d="M.458 10C1.732 5.943 5.522 3 10 3s8.268 2.943 9.542 7c-1.274 4.057-5.064 7-9.542 7S1.732 14.057.458 10zM14 10a4 4 0 11-8 0 4 4 0 018 0z" clipRule="evenodd" />
   </svg>
 );
 
@@ -66,6 +73,8 @@ export function DocumentForm({ template, onSave, initialValues, initialOrderDire
   const [orderDirectives, setOrderDirectives] = useState<SelectedOrderDirective[]>(
     initialOrderDirectives ?? []
   );
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
   // Tracks which fields were last set by order auto-suggestion (not by the user).
   // Stored in a ref so mutation doesn't trigger re-render.
@@ -75,6 +84,14 @@ export function DocumentForm({ template, onSave, initialValues, initialOrderDire
   useEffect(() => {
     if (useDraft) saveDraft(template.code, values);
   }, [useDraft, template.code, values]);
+
+  // Release the preview's blob URL when the form unmounts (e.g. switching template).
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const hasWorkEndDate = template.fields.some((f) => f.name === "Дата_оконч_picker");
   const workEndDate = values["Дата_оконч_picker"] ?? "";
@@ -170,6 +187,26 @@ export function DocumentForm({ template, onSave, initialValues, initialOrderDire
     }
   };
 
+  const closePreview = () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(null);
+  };
+
+  const handlePreview = async () => {
+    setServerError(null);
+    if (!validate()) return;
+
+    setPreviewLoading(true);
+    try {
+      const result = await generateDocument(template.code, values, orderDirectives, "pdf");
+      setPreviewUrl(URL.createObjectURL(result.blob));
+    } catch (err) {
+      setServerError(err instanceof Error ? err.message : "Не удалось построить предпросмотр");
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
   const handleClear = () => {
     setValues({});
     setFieldErrors({});
@@ -260,6 +297,17 @@ export function DocumentForm({ template, onSave, initialValues, initialOrderDire
           {loading ? (onSave ? "Сохранение..." : "Генерация...") : onSave ? "Сохранить акт" : "Сформировать документ"}
         </Button>
 
+        <Button
+          type="button"
+          variant="secondary"
+          size="md"
+          icon={PreviewIcon}
+          loading={previewLoading}
+          onClick={handlePreview}
+        >
+          Предпросмотр
+        </Button>
+
         {hasDraft && !loading && !onSave && (
           <Button type="button" variant="ghost" onClick={handleClear}>
             Очистить форму
@@ -274,6 +322,8 @@ export function DocumentForm({ template, onSave, initialValues, initialOrderDire
             : "Файл .docx будет скачан автоматически"}
         </span>
       </div>
+
+      <PreviewModal open={previewUrl !== null} url={previewUrl} onClose={closePreview} />
     </form>
   );
 }

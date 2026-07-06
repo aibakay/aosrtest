@@ -1,12 +1,29 @@
 import { Router, Request, Response } from "express";
 import { randomUUID } from "crypto";
-import PizZip from "pizzip";
+import multer from "multer";
 import { registryRepository } from "../repositories/registryRepository";
-import type { Registry, ActEntry, RegistryInput, ActEntryInput } from "../types";
+import type { Registry, ActEntry, RegistryInput, ActEntryInput, ValidationError } from "../types";
 import { generateDocument } from "../services/generatorService";
 import { createRegistryDocx } from "../services/registryDocxService";
+import { createRegistryExcel } from "../services/registryExcelService";
+import { parseImportWorkbook } from "../services/registryExcelImportService";
 import { validate } from "../services/validationService";
-import { isValidTemplateCode } from "../services/templateService";
+import { isValidTemplateCode, loadTemplates } from "../services/templateService";
+import { findActNumberField, suggestNextActNumber } from "../services/actNumberingService";
+import {
+  packageZip,
+  setDownloadHeaders,
+  setSkippedFieldsHeader,
+  ZIP_CONTENT_TYPE,
+  ZipEntry,
+} from "../services/documentEngine";
+
+const XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+const uploadXlsx = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB — generous for a spreadsheet of acts
+});
 
 const router = Router();
 
@@ -126,6 +143,54 @@ router.put("/:id/acts/:actId", (req: Request, res: Response) => {
   res.json(updated);
 });
 
+// ── Act numbering & duplication ───────────────────────────────────────────
+
+router.get("/:id/next-act-number", (req: Request, res: Response) => {
+  const reg = registryRepository.getById(req.params.id);
+  if (!reg) return res.status(404).json({ error: "Реестр не найден" });
+
+  const templateCode = String(req.query.templateCode ?? "");
+  if (!isValidTemplateCode(templateCode)) {
+    return res.status(400).json({ error: `Неизвестный тип документа: ${templateCode}` });
+  }
+
+  const template = loadTemplates().find((t) => t.code === templateCode)!;
+  const field = findActNumberField(template.fields);
+  if (!field) {
+    return res.json({ field: null, value: "" });
+  }
+  res.json({ field, value: suggestNextActNumber(reg.items, templateCode, field) });
+});
+
+router.post("/:id/acts/:actId/duplicate", (req: Request, res: Response) => {
+  const reg = registryRepository.getById(req.params.id);
+  if (!reg) return res.status(404).json({ error: "Реестр не найден" });
+
+  const source = reg.items.find((a) => a.id === req.params.actId);
+  if (!source) return res.status(404).json({ error: "Акт не найден" });
+
+  const template = loadTemplates().find((t) => t.code === source.templateCode);
+  const field = template ? findActNumberField(template.fields) : null;
+
+  const data = { ...source.data };
+  if (field) {
+    data[field] = suggestNextActNumber(reg.items, source.templateCode, field);
+  }
+
+  const duplicate: ActEntry = {
+    id: randomUUID(),
+    templateCode: source.templateCode,
+    data,
+    orderDirectives: source.orderDirectives ? [...source.orderDirectives] : [],
+    createdAt: new Date().toISOString(),
+  };
+
+  const updated = registryRepository.update(req.params.id, {
+    items: [...reg.items, duplicate],
+  });
+  res.status(201).json({ registry: updated, newActId: duplicate.id });
+});
+
 // ── Batch generate: all acts + registry table → ZIP ──────────────────────
 
 router.post("/:id/generate", async (req: Request, res: Response) => {
@@ -147,7 +212,7 @@ router.post("/:id/generate", async (req: Request, res: Response) => {
   }
 
   try {
-    const zip = new PizZip();
+    const entries: ZipEntry[] = [];
     const skippedByAct: Record<string, string[]> = {};
 
     // Generate each act. Yielding to the event loop between acts (instead of
@@ -170,11 +235,11 @@ router.post("/:id/generate", async (req: Request, res: Response) => {
       if (skippedFields?.length) skippedByAct[act.id] = skippedFields;
       // Prefix with index so files stay ordered and names are unique
       const prefix = String(i + 1).padStart(3, "0");
-      zip.file(`акты/${prefix}_${fileName}`, buffer);
+      entries.push({ path: `акты/${prefix}_${fileName}`, buffer });
       // >5 attachments → the act references a separate quality-documents registry;
       // it must travel inside the same ZIP or the reference is dangling.
       if (qualityRegistryBuffer && qualityRegistryFileName) {
-        zip.file(`акты/${prefix}_${qualityRegistryFileName}`, qualityRegistryBuffer);
+        entries.push({ path: `акты/${prefix}_${qualityRegistryFileName}`, buffer: qualityRegistryBuffer });
       }
       await new Promise((resolve) => setImmediate(resolve));
     }
@@ -182,20 +247,90 @@ router.post("/:id/generate", async (req: Request, res: Response) => {
     // Generate registry summary docx
     const registryBuffer = createRegistryDocx(reg);
     const safeRegName = reg.name.replace(/[^\wЀ-ӿ\s-]/g, "_").trim() || "реестр";
-    zip.file(`${safeRegName}.docx`, registryBuffer);
+    entries.push({ path: `${safeRegName}.docx`, buffer: registryBuffer });
 
-    const zipBuffer = zip.generate({ type: "nodebuffer", compression: "DEFLATE" });
+    const zipBuffer = packageZip(entries);
     const zipName = `${safeRegName}_${new Date().toISOString().slice(0, 10)}.zip`;
 
     if (Object.keys(skippedByAct).length > 0) {
-      res.setHeader("X-Skipped-Fields", encodeURIComponent(JSON.stringify(skippedByAct)));
+      setSkippedFieldsHeader(res, skippedByAct);
     }
-    res.setHeader("Content-Type", "application/zip");
-    res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(zipName)}`);
+    setDownloadHeaders(res, zipName, ZIP_CONTENT_TYPE);
     res.send(zipBuffer);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Ошибка генерации реестра", detail: String(err) });
+  }
+});
+
+// ── Excel export ("Реестр ИД", same layout as the original generator) ────
+
+router.get("/:id/export-excel", async (req: Request, res: Response) => {
+  const reg = registryRepository.getById(req.params.id);
+  if (!reg) return res.status(404).json({ error: "Реестр не найден" });
+
+  try {
+    const buffer = await createRegistryExcel(reg);
+    const safeRegName = reg.name.replace(/[^\wЀ-ӿ\s-]/g, "_").trim() || "реестр";
+    setDownloadHeaders(res, `${safeRegName}.xlsx`, XLSX_CONTENT_TYPE);
+    res.send(buffer);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Ошибка экспорта реестра в Excel", detail: String(err) });
+  }
+});
+
+// ── Bulk import: one Excel file → many acts of one templateCode ──────────
+
+router.post("/:id/import-excel", uploadXlsx.single("file"), async (req: Request, res: Response) => {
+  const reg = registryRepository.getById(req.params.id);
+  if (!reg) return res.status(404).json({ error: "Реестр не найден" });
+
+  const templateCode = String(req.query.templateCode ?? "");
+  if (!isValidTemplateCode(templateCode)) {
+    return res.status(400).json({ error: `Неизвестный тип документа: ${templateCode}` });
+  }
+  if (!req.file) {
+    return res.status(400).json({ error: "Файл не передан (поле form-data должно называться 'file')" });
+  }
+
+  const template = loadTemplates().find((t) => t.code === templateCode)!;
+
+  try {
+    const { rows, unmatchedHeaders } = await parseImportWorkbook(req.file.buffer, template.fields);
+    if (rows.length === 0) {
+      return res.status(400).json({ error: "В файле нет ни одной заполненной строки с данными" });
+    }
+
+    const newActs: ActEntry[] = [];
+    const skipped: Array<{ row: number; errors: ValidationError[] }> = [];
+
+    for (const { row, data: rowData } of rows) {
+      // Object-level requisites (Объект/Стороны) fill gaps; explicit row data wins —
+      // same precedence as adding a single act by hand.
+      const data = { ...(reg.objectFields ?? {}), ...rowData };
+      const errors = validate({ templateCode, data });
+      if (errors.length > 0) {
+        skipped.push({ row, errors });
+        continue;
+      }
+      newActs.push({
+        id: randomUUID(),
+        templateCode,
+        data,
+        orderDirectives: [],
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    const updated =
+      newActs.length > 0
+        ? registryRepository.update(req.params.id, { items: [...reg.items, ...newActs] })
+        : reg;
+
+    res.json({ added: newActs.length, skipped, unmatchedHeaders, registry: updated });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : "Ошибка импорта из Excel" });
   }
 });
 

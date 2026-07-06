@@ -3,6 +3,7 @@ import path from "path";
 import PizZip from "pizzip";
 import { TemplateDef, FieldDef, FieldType } from "../types";
 import { FIELD_META, TEMPLATE_TITLES, DATE_SPLIT_RULES } from "../config/templates";
+import { templateVersionRepository } from "../repositories/templateVersionRepository";
 
 const TEMPLATES_DIR = path.join(__dirname, "../../templates");
 
@@ -25,10 +26,9 @@ export function splitDate(isoDate: string, day: string, month: string, year: str
   };
 }
 
-// Extract all non-internal bookmark names from a docx file
-function extractBookmarks(filePath: string): string[] {
-  const content = fs.readFileSync(filePath);
-  const zip = new PizZip(content);
+// Extract all non-internal bookmark names from a docx buffer
+export function extractBookmarks(docxBuffer: Buffer): string[] {
+  const zip = new PizZip(docxBuffer);
   const xml = zip.file("word/document.xml")?.asText() ?? "";
   const re = /w:bookmarkStart[^>]*w:name="([^"]+)"/g;
   const names: string[] = [];
@@ -97,14 +97,24 @@ function buildFields(bookmarks: string[]): FieldDef[] {
 
 let _cache: TemplateDef[] | null = null;
 
+/** Called after a new template version is uploaded so the next request rebuilds fields from it. */
+export function invalidateTemplateCache(): void {
+  _cache = null;
+}
+
 export function loadTemplates(): TemplateDef[] {
   if (_cache) return _cache;
 
   const files = fs.readdirSync(TEMPLATES_DIR).filter(f => f.endsWith(".docx"));
   const templates: TemplateDef[] = files.map(file => {
     const code = path.basename(file, ".docx");
-    const filePath = path.join(TEMPLATES_DIR, file);
-    const bookmarks = extractBookmarks(filePath);
+    // An uploaded replacement version, if any, defines the current bookmark
+    // set (and therefore the form fields) for this code — the bundled file
+    // stays on disk untouched as the original/fallback.
+    const latestVersion = templateVersionRepository.getLatestByCode(code);
+    const bookmarks = latestVersion
+      ? latestVersion.bookmarks
+      : extractBookmarks(fs.readFileSync(path.join(TEMPLATES_DIR, file)));
     const fields = buildFields(bookmarks);
     const meta = TEMPLATE_TITLES[code] ?? { title: code, description: "" };
     return { code, title: meta.title, description: meta.description, fields };
@@ -136,4 +146,11 @@ export function getTemplatePath(code: string): string {
   const p = path.join(TEMPLATES_DIR, `${code}.docx`);
   if (!fs.existsSync(p)) throw new Error(`Шаблон не найден: ${code}`);
   return p;
+}
+
+/** The .docx bytes to actually generate from: the latest uploaded version if one exists, else the bundled original. */
+export function getTemplateBuffer(code: string): Buffer {
+  const latestVersion = templateVersionRepository.getLatestByCode(code);
+  if (latestVersion) return latestVersion.docx;
+  return fs.readFileSync(getTemplatePath(code));
 }

@@ -96,3 +96,48 @@ export async function generateRegistry(registryId: string): Promise<GenerateRegi
   const skippedByAct = parseSkippedFieldsHeader<Record<string, string[]>>(res);
   return { blob: await res.blob(), skippedByAct };
 }
+
+export async function exportRegistryExcel(registryId: string): Promise<Blob> {
+  const res = await apiFetch(`/registries/${registryId}/export-excel`);
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.blob();
+}
+
+export interface NextActNumber {
+  field: string | null;
+  value: string;
+}
+
+export async function fetchNextActNumber(registryId: string, templateCode: string): Promise<NextActNumber> {
+  const res = await apiFetch(`/registries/${registryId}/next-act-number?templateCode=${encodeURIComponent(templateCode)}`);
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function duplicateAct(registryId: string, actId: string): Promise<{ registry: Registry; newActId: string }> {
+  const res = await apiFetch(`/registries/${registryId}/acts/${actId}/duplicate`, { method: "POST" });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export interface ImportExcelResult {
+  added: number;
+  skipped: Array<{ row: number; errors: { field: string; message: string }[] }>;
+  unmatchedHeaders: string[];
+  registry: Registry;
+}
+
+export async function importActsFromExcel(
+  registryId: string,
+  templateCode: string,
+  file: File
+): Promise<ImportExcelResult> {
+  const formData = new FormData();
+  formData.append("file", file);
+  const res = await apiFetch(
+    `/registries/${registryId}/import-excel?templateCode=${encodeURIComponent(templateCode)}`,
+    { method: "POST", body: formData }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}

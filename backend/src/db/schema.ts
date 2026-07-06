@@ -36,6 +36,35 @@ export function createSchema(database: Database.Database): void {
       createdAt TEXT NOT NULL,
       items TEXT NOT NULL DEFAULT '[]'
     );
+
+    -- Uploaded replacement templates, keyed by templateCode. The bundled
+    -- .docx files under backend/templates/ are never modified (original
+    -- templates must not be overwritten) — an upload here just becomes a new,
+    -- newer row; templateService prefers the latest row for a code over the
+    -- bundled file, but the bundled file remains the fallback/history root.
+    CREATE TABLE IF NOT EXISTS template_versions (
+      id TEXT PRIMARY KEY,
+      templateCode TEXT NOT NULL,
+      uploadedAt TEXT NOT NULL,
+      fileName TEXT NOT NULL,
+      bookmarks TEXT NOT NULL,
+      docx BLOB NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_template_versions_code
+      ON template_versions (templateCode, uploadedAt);
+
+    -- Reusable organization/person requisites (справочник организаций/лиц) —
+    -- picked from a dropdown to fill a registry's "реквизиты_*" fields
+    -- instead of retyping them for every new registry.
+    CREATE TABLE IF NOT EXISTS contacts (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      name TEXT NOT NULL,
+      role TEXT NOT NULL,
+      requisites TEXT NOT NULL,
+      comment TEXT NOT NULL DEFAULT '',
+      createdAt TEXT NOT NULL
+    );
   `);
 }
 

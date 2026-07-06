@@ -1,4 +1,4 @@
-import type { ActEntry } from "../types";
+import type { ActEntry, FieldDef } from "../types";
 
 /** Russian plural form for "акт" (1 акт / 2 акта / 5 актов). */
 export function actWord(n: number): string {
@@ -25,4 +25,14 @@ export function actLabel(act: ActEntry): string {
     act.data["Наименование_работ"] ?? act.data["Наим_работ"],
   ].filter(Boolean);
   return candidates.slice(0, 2).join(" · ");
+}
+
+/** How many of the act's required fields (per its template) are actually filled in. */
+export function actCompleteness(act: ActEntry, fields: FieldDef[]): { filled: number; total: number } {
+  const required = fields.filter((f) => f.required);
+  const filled = required.filter((f) => {
+    const v = act.data[f.name];
+    return v !== undefined && String(v).trim() !== "";
+  }).length;
+  return { filled, total: required.length };
 }

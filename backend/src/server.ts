@@ -7,6 +7,7 @@ import templatesRouter from "./routes/templates";
 import documentsRouter from "./routes/documents";
 import orderDirectivesRouter from "./routes/orderDirectives";
 import registriesRouter from "./routes/registries";
+import contactsRouter from "./routes/contacts";
 import { corsOptions } from "./config/cors";
 import { apiLimiter, generateLimiter } from "./middleware/rateLimit";
 import { notFoundHandler, errorHandler } from "./middleware/errorHandler";
@@ -36,6 +37,7 @@ app.use("/api/templates", templatesRouter);
 app.use("/api/documents", documentsRouter);
 app.use("/api/order-directives", orderDirectivesRouter);
 app.use("/api/registries", registriesRouter);
+app.use("/api/contacts", contactsRouter);
 
 app.use("/api", notFoundHandler);
 app.use(errorHandler);

@@ -1,7 +1,6 @@
-import fs from "fs/promises";
 import PizZip from "pizzip";
 import { GenerateRequest } from "../types";
-import { getTemplatePath, splitDate } from "./templateService";
+import { getTemplateBuffer, splitDate } from "./templateService";
 import { fillBookmarks } from "./bookmarkFiller";
 import { DATE_SPLIT_RULES } from "../config/templates";
 import { buildOrderDirectiveData } from "../config/orderDirectiveMapping";
@@ -23,8 +22,7 @@ export interface GenerateResult {
 }
 
 export async function generateDocument(req: GenerateRequest): Promise<GenerateResult> {
-  const templatePath = getTemplatePath(req.templateCode);
-  const content = await fs.readFile(templatePath);
+  const content = getTemplateBuffer(req.templateCode);
   const zip = new PizZip(content);
 
   const data = {

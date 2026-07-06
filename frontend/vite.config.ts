@@ -9,5 +9,10 @@ export default defineConfig({
     proxy: {
       '/api': 'http://localhost:3001',
     },
+    // Allow serving the compiled shared/ types package, which lives outside
+    // this project's root (repo_root/shared, not frontend/shared).
+    fs: {
+      allow: ['..'],
+    },
   },
 })

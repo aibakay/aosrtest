@@ -25,6 +25,7 @@
 | `VITE_API_URL` | frontend | Адрес backend API (например `https://.../api`). |
 | `VITE_API_KEY` | frontend | Тот же ключ, что и `API_KEY` на бэкенде — фронтенд отправляет его в заголовке `X-API-Key`. |
 | `SQLITE_PATH` | backend | Путь к файлу SQLite. По умолчанию `backend/data/app.db` (годится для локальной разработки). **В production обязательно указывать путь внутри подключённого Railway Volume** (например `/app/data/app.db`) — иначе база пишется на эфемерный диск и переживает только до следующего деплоя. |
+| `GOTENBERG_URL` | backend | Адрес сервиса конвертации `.docx → .pdf` (см. «PDF-экспорт и предпросмотр» ниже). По умолчанию `http://localhost:3002`. |
 
 ## Хранилище данных (SQLite)
 
@@ -144,13 +145,53 @@ npm run dev
   после добавления соответствующей закладки в шаблон (подробно — `docs/TEMPLATES.md`).
 - **Ограничения сейчас**: закладки под приказы в шаблонах не предусмотрены (см. выше).
 
+## Автоматизация вокруг актов реестра
+
+- **Автонумерация**: при добавлении акта в реестр поле «Номер акта»
+  предзаполняется следующим по порядку номером для этого типа акта в этом
+  реестре (`GET /api/registries/:id/next-act-number?templateCode=…`).
+- **Дублирование акта**: кнопка «Дублировать» в списке актов клонирует акт
+  (с автобампом номера) и сразу открывает его на редактирование.
+- **Индикатор заполненности**: у каждого акта в списке — бейдж
+  «N/M обязательных полей».
+- **Поиск**: строка поиска на страницах «Реестры актов» и внутри реестра.
+- **Справочник организаций/лиц** (`/contacts`): реквизиты организации
+  вводятся один раз и переиспользуются между реестрами — в форме реквизитов
+  объекта у полей «Заказчик/Генподрядчик/Подрядчик/Проектировщик (реквизиты)»
+  есть выпадающий список «Из справочника…».
+- **Массовая генерация из Excel**: `POST /api/registries/:id/import-excel?templateCode=…`
+  — загрузка `.xlsx`, где заголовок столбца — имя или подпись поля акта
+  (см. `GET /api/templates/:code/import-template` для готового шаблона),
+  каждая строка — акт одного типа. Невалидные строки отклоняются построчно
+  с указанием причины, не блокируя валидные.
+
+## PDF-экспорт и предпросмотр
+
+`.docx → .pdf` конвертация идёт через отдельный сервис **Gotenberg**
+(LibreOffice под капотом) — не встроена в backend, чтобы не тащить
+LibreOffice в основной образ. Локально:
+
+```bash
+docker run --rm -p 3002:3000 gotenberg/gotenberg:8
+```
+
+По умолчанию backend ищет его на `http://localhost:3002` (переменная
+`GOTENBERG_URL`). Без запущенного Gotenberg обычная генерация `.docx`
+работает как обычно — сломается только:
+- кнопка **«Предпросмотр»** в форме генерации (открывает `.pdf` в модалке);
+- `POST /api/documents/generate?format=pdf`.
+
+В этом случае бэкенд возвращает `502` с понятным сообщением
+(«Не удалось подключиться к сервису PDF-конвертации…»), а не общую ошибку
+генерации — .docx к этому моменту уже собран, страдает только шаг конвертации.
+
 ## API
 
 | Метод | URL | Описание |
 |---|---|---|
 | GET | `/api/health` | Проверка работоспособности |
 | GET | `/api/templates` | Список шаблонов с полями |
-| POST | `/api/documents/generate` | Генерация `.docx` (или `.zip`, если приложений > 5) |
+| POST | `/api/documents/generate` | Генерация `.docx` (или `.zip`, если приложений > 5); `?format=pdf` — конвертация в `.pdf` через Gotenberg |
 | GET | `/api/order-directives` | Список приказов/распоряжений |
 | GET | `/api/order-directives/active?date=YYYY-MM-DD` | Действующие на дату (по ролям) |
 | POST | `/api/order-directives` | Создать запись |
@@ -165,6 +206,17 @@ npm run dev
 | PUT | `/api/registries/:id/acts/:actId` | Обновить акт |
 | DELETE | `/api/registries/:id/acts/:actId` | Удалить акт |
 | POST | `/api/registries/:id/generate` | Сгенерировать все акты реестра + сводную таблицу в `.zip` |
+| GET | `/api/registries/:id/export-excel` | Экспорт реестра в `.xlsx` («Реестр ИД», формат исходного генератора) |
+| GET | `/api/templates/:code/versions` | История загруженных версий шаблона |
+| POST | `/api/templates/:code/versions` | Загрузить новую версию `.docx`-шаблона (multipart, поле `file`); возвращает diff закладок |
+| GET | `/api/templates/:code/import-template` | Скачать стартовый `.xlsx` (шапка = подписи полей) для массового импорта актов |
+| GET | `/api/registries/:id/next-act-number?templateCode=…` | Предложить следующий номер акта этого типа в реестре |
+| POST | `/api/registries/:id/acts/:actId/duplicate` | Дублировать акт (с автобампом номера) |
+| POST | `/api/registries/:id/import-excel?templateCode=…` | Массовый импорт актов из `.xlsx` (multipart, поле `file`) |
+| GET | `/api/contacts` | Справочник организаций/лиц |
+| POST | `/api/contacts` | Добавить запись в справочник |
+| PUT | `/api/contacts/:id` | Обновить запись |
+| DELETE | `/api/contacts/:id` | Удалить запись |
 
 Тело запроса `/api/documents/generate`:
 ```json
@@ -195,7 +247,15 @@ backend/
       orderDirectiveService.ts— подбор действующих приказов/распоряжений по дате
       qualityRegistryService.ts — реестр документов, подтверждающих качество (>5 приложений)
       registryDocxService.ts  — сводная таблица реестра актов в .docx
-    repositories/             — SQLite-репозитории (order-directives, registries)
+      registryExcelService.ts — экспорт реестра в .xlsx («Реестр ИД»)
+      registryFormatting.ts   — общее форматирование полей акта (docx- и excel-экспорт)
+      pdfService.ts           — docx → pdf через внешний сервис Gotenberg
+      templateVersionService.ts — загрузка новых версий шаблона, diff закладок
+      documentEngine.ts       — общая ZIP-упаковка и заголовки скачивания
+      actNumberingService.ts  — предложение следующего номера акта по типу в реестре
+      contactService.ts       — CRUD справочника организаций/лиц
+      registryExcelImportService.ts — парсинг .xlsx для массового импорта актов
+    repositories/             — SQLite-репозитории (order-directives, registries, template-versions, contacts)
     db/                       — bootstrap SQLite (схема, WAL, автоимпорт legacy JSON)
     config/templates.ts       — метаданные полей (label, type, group)
   scripts/migrateJsonToSqlite.ts — разовый перенос старых JSON в SQLite
@@ -219,6 +279,8 @@ frontend/
       RegistriesPage.tsx      — список реестров актов
       RegistryPage.tsx        — реестр: акты, реквизиты объекта, пакетная генерация
       OrderDirectivesPage.tsx — справочник приказов/распоряжений
+      TemplatesPage.tsx       — загрузка версий шаблонов, история изменений закладок
+      ContactsPage.tsx        — справочник организаций/лиц
     config/objectFields.ts    — общие поля «Объект»/«Стороны»
     App.tsx
 
@@ -234,5 +296,5 @@ docs/                         — анализ, архитектура, QA
 - **Деплой**: Railway (backend, основной) + Vercel (frontend и зеркало backend)
 
 ## Ограничения (вне MVP)
-- PDF-экспорт — не реализован.
+- PDF-экспорт/предпросмотр требует отдельно запущенный сервис Gotenberg (см. выше) — без него ломается только эта функция, не основная генерация `.docx`.
 - Копирование вложенных файлов (схем, протоколов) — не реализовано.

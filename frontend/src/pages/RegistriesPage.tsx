@@ -38,8 +38,14 @@ export default function RegistriesPage() {
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [confirmTarget, setConfirmTarget] = useState<Registry | null>(null);
+  const [search, setSearch] = useState("");
 
   const formOpen = creating || editingId !== null;
+  const filteredRegistries = registries.filter((reg) => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return [reg.name, reg.objectName].filter(Boolean).join(" ").toLowerCase().includes(q);
+  });
 
   const closeForm = () => {
     setCreating(false);
@@ -179,8 +185,20 @@ export default function RegistriesPage() {
         <EmptyState icon={RegistriesEmptyIcon} message="Реестров пока нет — создайте первый" />
       )}
 
+      {!loading && !error && registries.length > 0 && (
+        <Input
+          placeholder="Поиск по названию или объекту…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      )}
+
+      {!loading && !error && registries.length > 0 && filteredRegistries.length === 0 && (
+        <p className="py-4 text-center text-sm text-ink-400">Ничего не найдено по запросу «{search}»</p>
+      )}
+
       <div className="space-y-3">
-        {registries.map((reg) => (
+        {filteredRegistries.map((reg) => (
           <ListItemCard
             key={reg.id}
             onClick={() => navigate(`/registries/${reg.id}`)}
