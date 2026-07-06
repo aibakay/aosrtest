@@ -10,3 +10,4 @@ backend/data/*.db-wal
 backend/data/*.db-shm
 backend/output/
 __pycache__/
+.railway-config-pull-*/

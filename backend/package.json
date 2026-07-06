@@ -6,13 +6,9 @@
     "node": "20.x"
   },
   "scripts": {
-    "build:shared": "tsc -p ../shared/tsconfig.json",
-    "predev": "npm run build:shared",
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
-    "prebuild": "npm run build:shared",
     "build": "tsc",
     "start": "node dist/server.js",
-    "pretest": "npm run build:shared",
     "test": "vitest run",
     "lint": "oxlint",
     "migrate:json-to-sqlite": "ts-node scripts/migrateJsonToSqlite.ts"
