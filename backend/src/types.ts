@@ -168,3 +168,10 @@ export interface TemplateVersionUploadResult {
   version: TemplateVersionSummary;
   diff: BookmarkDiff;
 }
+
+/** Result of parsing an uploaded PDF/Excel file into act form fields (POST /api/documents/parse-file). */
+export interface ParseFileResult {
+  data: Record<string, string>;
+  matchedFields: string[];
+  unmatchedFields: string[];
+}

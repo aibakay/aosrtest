@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { TemplateDef, FieldDef, SelectedOrderDirective } from "../types";
 import { FormField } from "./FormField";
 import { OrderDirectivesBlock } from "./OrderDirectivesBlock";
-import { generateDocument, downloadBlob } from "../api/client";
+import { generateDocument, downloadBlob, parseFileToFields } from "../api/client";
 import { Card } from "./ui/Card";
 import { Button } from "./ui/Button";
 import { PreviewModal } from "./ui/PreviewModal";
@@ -32,6 +32,11 @@ const PreviewIcon = (
   <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
     <path d="M10 12a2 2 0 100-4 2 2 0 000 4z" />
     <path fillRule="evenodd" d="M.458 10C1.732 5.943 5.522 3 10 3s8.268 2.943 9.542 7c-1.274 4.057-5.064 7-9.542 7S1.732 14.057.458 10zM14 10a4 4 0 11-8 0 4 4 0 018 0z" clipRule="evenodd" />
+  </svg>
+);
+const ImportIcon = (
+  <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
+    <path fillRule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm6.293-12.707a1 1 0 011.414 0l3 3a1 1 0 01-1.414 1.414L11 7.414V15a1 1 0 11-2 0V7.414L7.707 8.707a1 1 0 01-1.414-1.414l3-3z" clipRule="evenodd" />
   </svg>
 );
 
@@ -75,6 +80,9 @@ export function DocumentForm({ template, onSave, initialValues, initialOrderDire
   );
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [importLoading, setImportLoading] = useState(false);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
+  const importFileRef = useRef<HTMLInputElement>(null);
 
   // Tracks which fields were last set by order auto-suggestion (not by the user).
   // Stored in a ref so mutation doesn't trigger re-render.
@@ -207,6 +215,57 @@ export function DocumentForm({ template, onSave, initialValues, initialOrderDire
     }
   };
 
+  /**
+   * Import field values from an uploaded .pdf/.xlsx. Recognized values fill
+   * fields that are empty or still auto-filled; fields the user already typed
+   * into are left untouched. Nothing is saved — the user reviews the form.
+   */
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    setServerError(null);
+    setImportNotice(null);
+    setImportLoading(true);
+    try {
+      const result = await parseFileToFields(template.code, file);
+      let applied = 0;
+      let keptManual = 0;
+      setValues((prev) => {
+        const next = { ...prev };
+        for (const [field, value] of Object.entries(result.data)) {
+          const isEmpty = !prev[field]?.trim();
+          if (isEmpty || autoFilledFields.current.has(field)) {
+            next[field] = value;
+            autoFilledFields.current.add(field);
+            applied++;
+          } else {
+            keptManual++;
+          }
+        }
+        return next;
+      });
+
+      const labelOf = (name: string) => template.fields.find((f) => f.name === name)?.label ?? name;
+      const parts: string[] = [];
+      parts.push(
+        applied > 0
+          ? `Заполнено полей из файла: ${applied}.`
+          : "Из файла не удалось распознать ни одного нового значения."
+      );
+      if (keptManual > 0) parts.push(`Не тронуто полей, заполненных вручную: ${keptManual}.`);
+      if (result.unmatchedFields.length > 0) {
+        parts.push(`Не распознаны (заполните вручную): ${result.unmatchedFields.map(labelOf).join(", ")}.`);
+      }
+      setImportNotice(parts.join(" "));
+    } catch (err) {
+      setServerError(err instanceof Error ? err.message : "Не удалось разобрать файл");
+    } finally {
+      setImportLoading(false);
+    }
+  };
+
   const handleClear = () => {
     setValues({});
     setFieldErrors({});
@@ -278,6 +337,12 @@ export function DocumentForm({ template, onSave, initialValues, initialOrderDire
         </div>
       )}
 
+      {importNotice && (
+        <div className="rounded-lg bg-brand-50 border border-brand-200 p-4 text-sm text-brand-800">
+          📄 {importNotice} Проверьте значения перед сохранением.
+        </div>
+      )}
+
       {skippedFields && skippedFields.length > 0 && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
           ⚠ Документ сформирован, но следующие поля не удалось записать в шаблон
@@ -306,6 +371,25 @@ export function DocumentForm({ template, onSave, initialValues, initialOrderDire
           onClick={handlePreview}
         >
           Предпросмотр
+        </Button>
+
+        <input
+          ref={importFileRef}
+          type="file"
+          accept=".pdf,.xlsx"
+          className="hidden"
+          onChange={handleImportFile}
+        />
+        <Button
+          type="button"
+          variant="secondary"
+          size="md"
+          icon={ImportIcon}
+          loading={importLoading}
+          onClick={() => importFileRef.current?.click()}
+          title="Заполнить поля из PDF-акта или Excel-файла"
+        >
+          Импорт из файла
         </Button>
 
         {hasDraft && !loading && !onSave && (

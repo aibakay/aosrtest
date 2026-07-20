@@ -8,7 +8,7 @@ import { templateVersionRepository } from "../repositories/templateVersionReposi
 const TEMPLATES_DIR = path.join(__dirname, "../../templates");
 
 // Russian month genitive forms
-const MONTHS_RU = [
+export const MONTHS_RU = [
   "", "января","февраля","марта","апреля","мая","июня",
   "июля","августа","сентября","октября","ноября","декабря",
 ];

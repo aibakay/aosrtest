@@ -1,4 +1,4 @@
-import type { TemplateDef, SelectedOrderDirective } from "../types";
+import type { TemplateDef, SelectedOrderDirective, ParseFileResult } from "../types";
 import { apiFetch, parseSkippedFieldsHeader } from "./base";
 
 export async function fetchTemplates(): Promise<TemplateDef[]> {
@@ -52,6 +52,21 @@ export async function generateDocument(
   const skippedFields = parseSkippedFieldsHeader<string[]>(res);
 
   return { blob: await res.blob(), fileName, isBundle, skippedFields };
+}
+
+/** Parses an uploaded .pdf/.xlsx into act form fields for the given template. */
+export async function parseFileToFields(templateCode: string, file: File): Promise<ParseFileResult> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await apiFetch(`/documents/parse-file?templateCode=${encodeURIComponent(templateCode)}`, {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: "Неизвестная ошибка" }));
+    throw new Error(err.error ?? "Ошибка разбора файла");
+  }
+  return res.json();
 }
 
 export function downloadBlob(blob: Blob, filename: string) {
