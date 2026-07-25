@@ -133,4 +133,21 @@ describe("generateDocument (integration)", () => {
       expect(xml).toContain(item);
     }
   });
+
+  it("dates the attached quality registry the way the act itself is dated", async () => {
+    // The registry travels with the act, so a raw "2026-06-28" next to the
+    // act's own "28 июня 2026" reads as two different dates.
+    const { registryBuffer } = await generateDocument({
+      templateCode: "АОСР",
+      data: {
+        Наименование_объекта: "Объект",
+        Номер_акта: "77",
+        Дата_акта_picker: "2026-06-28",
+        приложения: Array.from({ length: 7 }, (_, i) => `Документ №${i + 1}`).join("\n"),
+      },
+    });
+    const xml = new PizZip(registryBuffer!).file("word/document.xml")!.asText();
+    expect(xml).toContain("к Акту № 77 от 28 июня 2026");
+    expect(xml).not.toContain("2026-06-28");
+  });
 });

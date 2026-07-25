@@ -42,10 +42,12 @@ export async function generateDocument(req: GenerateRequest): Promise<GenerateRe
     }
 
     const actNumber = data["Номер_акта"] ?? data["номер_акта"] ?? "";
-    const actDate =
-      data["Дата_акта_picker"] ??
-      data["Дата_акта"] ??
-      [data["день_а"], data["месяц_а"], data["год_а"]].filter(Boolean).join(" ");
+    // Prefer the expanded день/месяц/год triplet (already filled by
+    // expandDates) — it is the Russian form the act itself prints, e.g.
+    // "28 июня 2026". Reading the picker first printed the raw ISO string, so
+    // the attached registry said "2026-06-28" while the act said "28 июня 2026".
+    const splitDate = [data["день_а"], data["месяц_а"], data["год_а"]].filter(Boolean).join(" ");
+    const actDate = splitDate || data["Дата_акта_picker"] || data["Дата_акта"] || "";
     const objectName = data["Наименование_объекта"] ?? "";
 
     registryBuffer = generateQualityRegistry({
