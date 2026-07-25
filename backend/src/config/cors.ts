@@ -1,4 +1,5 @@
 import { CorsOptions } from "cors";
+import { HttpError } from "../middleware/httpError";
 
 /**
  * Allowed browser origins. Configure via FRONTEND_ORIGINS (comma-separated)
@@ -26,7 +27,10 @@ export const corsOptions: CorsOptions = {
       callback(null, true);
       return;
     }
-    callback(new Error(`CORS: источник не разрешён: ${origin}`));
+    // A disallowed origin is a client-side mistake, not a server fault: a plain
+    // Error would reach errorHandler and be answered "Внутренняя ошибка сервера"
+    // with a 500, which reads like the backend is broken.
+    callback(new HttpError(403, { error: `Источник не разрешён политикой CORS: ${origin}` }));
   },
   // Response headers the frontend reads via fetch() Headers — not exposed to
   // browser JS by default on cross-origin requests unless listed here.

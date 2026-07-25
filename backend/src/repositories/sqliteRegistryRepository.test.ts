@@ -92,4 +92,69 @@ describe("SqliteRegistryRepository", () => {
     expect(repo.getById("r1")).toBeUndefined();
     expect(repo.remove("r1")).toBe(false);
   });
+
+  describe("mutate", () => {
+    it("gives the mutator the row as stored and commits its patch", () => {
+      repo.create(sample());
+      const result = repo.mutate("r1", (current) => ({
+        items: [...current.items, { ...current.items[0], id: "act2" }],
+      }));
+      expect(result.status).toBe("ok");
+      expect(repo.getById("r1")?.items.map((a) => a.id)).toEqual(["act1", "act2"]);
+    });
+
+    it("reports a missing registry without calling the mutator", () => {
+      let called = false;
+      const result = repo.mutate("nope", () => {
+        called = true;
+        return {};
+      });
+      expect(result).toEqual({ status: "missing" });
+      expect(called).toBe(false);
+    });
+
+    it("writes nothing when the mutator returns null", () => {
+      repo.create(sample());
+      const result = repo.mutate("r1", () => null);
+      expect(result).toEqual({ status: "aborted" });
+      expect(repo.getById("r1")?.items).toHaveLength(1);
+    });
+
+    it("rolls back when the mutator throws", () => {
+      repo.create(sample());
+      expect(() =>
+        repo.mutate("r1", () => {
+          throw new Error("нельзя");
+        })
+      ).toThrow("нельзя");
+      expect(repo.getById("r1")?.items).toHaveLength(1);
+    });
+
+    /**
+     * The lost-update case this method exists for: two "add an act" requests
+     * that each read → append → write. Sequential mutate() calls each see the
+     * previous one's commit, so both acts survive.
+     */
+    it("does not lose an act when two additions are applied back to back", () => {
+      repo.create(sample({ items: [] }));
+      const add = (id: string) =>
+        repo.mutate("r1", (current) => ({
+          items: [
+            ...current.items,
+            { id, templateCode: "АОСР", data: {}, orderDirectives: [], createdAt: "now" },
+          ],
+        }));
+      add("a");
+      add("b");
+      expect(repo.getById("r1")?.items.map((i) => i.id)).toEqual(["a", "b"]);
+    });
+
+    it("keeps the id even if the mutator tries to change it", () => {
+      repo.create(sample());
+      const result = repo.mutate("r1", () => ({ id: "hijacked", name: "Новое имя" }));
+      expect(result.status).toBe("ok");
+      expect(repo.getById("r1")?.name).toBe("Новое имя");
+      expect(repo.getById("hijacked")).toBeUndefined();
+    });
+  });
 });

@@ -6,6 +6,23 @@ on:
   pull_request:
 
 jobs:
+  # backend/src/types.ts is a hand-maintained duplicate of shared/types.ts —
+  # Railway scopes the backend build to backend/, so it cannot import across
+  # the repo root (see the comment at the top of backend/src/types.ts). The
+  # copies drifting apart would be a silent frontend/backend contract break,
+  # so compare them here instead of trusting discipline.
+  shared-types-in-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare backend/src/types.ts with shared/types.ts
+        run: |
+          strip() { grep -vE '^\s*(//|\*|/\*|\*/)|^\s*$' "$1"; }
+          if ! diff -u <(strip shared/types.ts) <(strip backend/src/types.ts); then
+            echo "::error::backend/src/types.ts and shared/types.ts have drifted apart — apply the change to both."
+            exit 1
+          fi
+
   backend:
     runs-on: ubuntu-latest
     defaults:
@@ -19,7 +36,8 @@ jobs:
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
-      - run: npx tsc --noEmit
+      - run: npm run typecheck
+      - run: npm run build
       - run: npm run lint
       - run: npm test
 

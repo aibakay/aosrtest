@@ -181,14 +181,21 @@ export default function RegistryPage({ registryId }: Props) {
     if (!registry) return;
     setGeneratingAll(true);
     try {
-      const { blob, skippedByAct } = await generateRegistry(registryId);
-      const safeRegName = registry.name.replace(/[^\wА-яЁё\s-]/g, "_").trim() || "реестр";
-      const today = new Date().toISOString().slice(0, 10);
-      downloadBlob(blob, `${safeRegName}_${today}.zip`);
-      if (skippedByAct && Object.keys(skippedByAct).length > 0) {
-        const affected = Object.keys(skippedByAct)
-          .map((actId) => templates.find((t) => t.code === registry.items.find((a) => a.id === actId)?.templateCode)?.title ?? actId)
-          .join(", ");
+      const { blob, fileName, skippedByAct } = await generateRegistry(registryId);
+      // The server already sanitises and dates the archive name and sends it in
+      // Content-Disposition — rebuilding it here just risks the two drifting.
+      downloadBlob(blob, fileName);
+      if (skippedByAct) {
+        const affected = skippedByAct.details
+          ? Object.keys(skippedByAct.details)
+              .map(
+                (actId) =>
+                  templates.find(
+                    (t) => t.code === registry.items.find((a) => a.id === actId)?.templateCode
+                  )?.title ?? actId
+              )
+              .join(", ")
+          : `${skippedByAct.count} шт.`;
         toast.show(
           `В некоторых актах (${affected}) не удалось заполнить часть полей — проверьте документы вручную.`,
           "error"
@@ -205,9 +212,8 @@ export default function RegistryPage({ registryId }: Props) {
     if (!registry) return;
     setExportingExcel(true);
     try {
-      const blob = await exportRegistryExcel(registryId);
-      const safeRegName = registry.name.replace(/[^\wА-яЁё\s-]/g, "_").trim() || "реестр";
-      downloadBlob(blob, `${safeRegName}.xlsx`);
+      const { blob, fileName } = await exportRegistryExcel(registryId);
+      downloadBlob(blob, fileName);
     } catch (e) {
       toast.show(String(e), "error");
     } finally {
@@ -276,10 +282,12 @@ export default function RegistryPage({ registryId }: Props) {
     try {
       const result = await generateDocument(act.templateCode, act.data, act.orderDirectives ?? []);
       downloadBlob(result.blob, result.fileName);
-      if (result.skippedFields?.length) {
-        const labels = result.skippedFields
-          .map((name) => tmpl.fields.find((f) => f.name === name)?.label ?? name)
-          .join(", ");
+      if (result.skippedFields) {
+        const labels = result.skippedFields.details
+          ? result.skippedFields.details
+              .map((name) => tmpl.fields.find((f) => f.name === name)?.label ?? name)
+              .join(", ")
+          : `${result.skippedFields.count} шт.`;
         toast.show(`Не удалось заполнить поля: ${labels} — проверьте документ вручную.`, "error");
       }
     } catch (e) {

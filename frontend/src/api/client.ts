@@ -1,5 +1,10 @@
 import type { TemplateDef, SelectedOrderDirective } from "../types";
-import { apiFetch, parseSkippedFieldsHeader } from "./base";
+import {
+  apiFetch,
+  fileNameFromResponse,
+  parseSkippedFieldsHeader,
+  type SkippedFieldsReport,
+} from "./base";
 
 export async function fetchTemplates(): Promise<TemplateDef[]> {
   const res = await apiFetch("/templates");
@@ -14,7 +19,7 @@ export interface GenerateResult {
   /** true when the response is a ZIP bundle (act + quality registry). */
   isBundle: boolean;
   /** Bookmarks that exist in the template but could not be filled — see X-Skipped-Fields. */
-  skippedFields: string[] | null;
+  skippedFields: SkippedFieldsReport<string[]> | null;
 }
 
 export async function generateDocument(
@@ -41,13 +46,10 @@ export async function generateDocument(
   const isBundle = res.headers.get("Content-Type")?.includes("application/zip") ?? false;
   const isPdf = res.headers.get("Content-Type")?.includes("application/pdf") ?? false;
 
-  // Extract filename from Content-Disposition: attachment; filename*=UTF-8''<encoded>
-  let fileName = isBundle ? `Пакет_документов.zip` : `${templateCode}.${isPdf ? "pdf" : "docx"}`;
-  const cd = res.headers.get("Content-Disposition") ?? "";
-  const fnMatch = cd.match(/filename\*=UTF-8''(.+)/i) ?? cd.match(/filename="?([^";]+)"?/i);
-  if (fnMatch) {
-    try { fileName = decodeURIComponent(fnMatch[1]); } catch { /* keep default */ }
-  }
+  const fileName = fileNameFromResponse(
+    res,
+    isBundle ? "Пакет_документов.zip" : `${templateCode}.${isPdf ? "pdf" : "docx"}`
+  );
 
   const skippedFields = parseSkippedFieldsHeader<string[]>(res);
 

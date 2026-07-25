@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { serverError } from "../middleware/errorHandler";
 import multer from "multer";
 import { loadTemplates, isValidTemplateCode } from "../services/templateService";
 import { listVersions, uploadVersion } from "../services/templateVersionService";
@@ -19,7 +20,7 @@ router.get("/", (_req, res) => {
     const templates = loadTemplates();
     res.json(templates);
   } catch (err) {
-    res.status(500).json({ error: "Ошибка загрузки шаблонов", detail: String(err) });
+    serverError(res, err, "Ошибка загрузки шаблонов");
   }
 });
 
@@ -40,7 +41,7 @@ router.get("/:code/import-template", async (req, res) => {
     setDownloadHeaders(res, `Импорт_${template.code}.xlsx`, XLSX_CONTENT_TYPE);
     res.send(buffer);
   } catch (err) {
-    res.status(500).json({ error: "Ошибка формирования шаблона импорта", detail: String(err) });
+    serverError(res, err, "Ошибка формирования шаблона импорта");
   }
 });
 

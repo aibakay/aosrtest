@@ -7,8 +7,9 @@
   },
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
-    "build": "tsc",
+    "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
+    "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "lint": "oxlint",
     "migrate:json-to-sqlite": "ts-node scripts/migrateJsonToSqlite.ts"

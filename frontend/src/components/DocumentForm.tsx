@@ -3,6 +3,7 @@ import type { TemplateDef, FieldDef, SelectedOrderDirective } from "../types";
 import { FormField } from "./FormField";
 import { OrderDirectivesBlock } from "./OrderDirectivesBlock";
 import { generateDocument, downloadBlob } from "../api/client";
+import type { SkippedFieldsReport } from "../api/base";
 import { Card } from "./ui/Card";
 import { Button } from "./ui/Button";
 import { PreviewModal } from "./ui/PreviewModal";
@@ -69,7 +70,7 @@ export function DocumentForm({ template, onSave, initialValues, initialOrderDire
   const [loading, setLoading] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [bundleNotice, setBundleNotice] = useState<string | null>(null);
-  const [skippedFields, setSkippedFields] = useState<string[] | null>(null);
+  const [skippedFields, setSkippedFields] = useState<SkippedFieldsReport<string[]> | null>(null);
   const [orderDirectives, setOrderDirectives] = useState<SelectedOrderDirective[]>(
     initialOrderDirectives ?? []
   );
@@ -176,7 +177,7 @@ export function DocumentForm({ template, onSave, initialValues, initialOrderDire
           );
           setTimeout(() => setBundleNotice(null), 8000);
         }
-        if (result.skippedFields?.length) {
+        if (result.skippedFields) {
           setSkippedFields(result.skippedFields);
         }
       }
@@ -278,17 +279,20 @@ export function DocumentForm({ template, onSave, initialValues, initialOrderDire
         </div>
       )}
 
-      {skippedFields && skippedFields.length > 0 && (
+      {skippedFields && skippedFields.count > 0 && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-          ⚠ Документ сформирован, но следующие поля не удалось записать в шаблон
-          (повреждена структура закладки в .docx) — проверьте документ вручную:
-          <ul className="mt-1 list-disc pl-5">
-            {skippedFields.map((name) => (
-              <li key={name}>
-                {template.fields.find((f) => f.name === name)?.label ?? name}
-              </li>
-            ))}
-          </ul>
+          ⚠ Документ сформирован, но {skippedFields.details ? "следующие поля" : `поля (${skippedFields.count})`} не
+          удалось записать в шаблон (повреждена структура закладки в .docx) — проверьте документ вручную
+          {skippedFields.details ? ":" : "."}
+          {skippedFields.details && (
+            <ul className="mt-1 list-disc pl-5">
+              {skippedFields.details.map((name) => (
+                <li key={name}>
+                  {template.fields.find((f) => f.name === name)?.label ?? name}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 

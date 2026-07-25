@@ -25,16 +25,26 @@ function rowToRecord(row: TemplateVersionRow): TemplateVersion {
 export class SqliteTemplateVersionRepository implements TemplateVersionRepository {
   constructor(private readonly db: Database.Database = getDb()) {}
 
+  // rowid breaks ties on uploadedAt: two uploads within the same millisecond
+  // would otherwise come back in an arbitrary order, and "latest" is what
+  // every generation uses. rowid is monotonic per insert, so it is the true
+  // insertion order.
+  private static readonly NEWEST_FIRST = "ORDER BY uploadedAt DESC, rowid DESC";
+
   listByCode(templateCode: string): TemplateVersion[] {
     const rows = this.db
-      .prepare("SELECT * FROM template_versions WHERE templateCode = ? ORDER BY uploadedAt DESC")
+      .prepare(
+        `SELECT * FROM template_versions WHERE templateCode = ? ${SqliteTemplateVersionRepository.NEWEST_FIRST}`
+      )
       .all(templateCode) as TemplateVersionRow[];
     return rows.map(rowToRecord);
   }
 
   getLatestByCode(templateCode: string): TemplateVersion | undefined {
     const row = this.db
-      .prepare("SELECT * FROM template_versions WHERE templateCode = ? ORDER BY uploadedAt DESC LIMIT 1")
+      .prepare(
+        `SELECT * FROM template_versions WHERE templateCode = ? ${SqliteTemplateVersionRepository.NEWEST_FIRST} LIMIT 1`
+      )
       .get(templateCode) as TemplateVersionRow | undefined;
     return row ? rowToRecord(row) : undefined;
   }

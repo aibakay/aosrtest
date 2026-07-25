@@ -26,6 +26,16 @@ const ROLE_PREFIX: Record<string, string> = {
   "ответственное лицо за производство работ": "Приказ_ОтветственноеЛицо",
 };
 
+/**
+ * Directives arrive inside the generation request body, so their fields are
+ * only string-typed by convention. Coerce before any string operation —
+ * a number in `basisText` must not take down the whole request on `.trim()`.
+ */
+function str(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  return typeof value === "string" ? value : String(value);
+}
+
 function slugify(role: string): string {
   return "Приказ_" + role.replace(/[^0-9A-Za-zА-Яа-яЁё]+/g, "_").replace(/^_+|_+$/g, "");
 }
@@ -104,24 +114,26 @@ export function buildOrderDirectiveData(
     if (!d) continue;
 
     // Layer 1 — dedicated Приказ_* keys
-    const prefix = ROLE_PREFIX[item.role] ?? slugify(item.role);
+    const role = str(item.role);
+    const prefix = ROLE_PREFIX[role] ?? slugify(role);
     const typeRu  = d.type === "directive" ? "Распоряжение" : "Приказ";
-    const document = docLabel(typeRu, d.number, d.date);
+    const document = docLabel(typeRu, str(d.number), str(d.date));
+    const basisText = str(d.basisText);
+    const personName = str(d.responsiblePersonName);
+    const personPosition = str(d.responsiblePersonPosition);
 
-    out[prefix]                   = d.basisText?.trim() ? d.basisText : document;
-    out[`${prefix}_ФИО`]          = d.responsiblePersonName ?? "";
-    out[`${prefix}_Должность`]    = d.responsiblePersonPosition ?? "";
+    out[prefix]                   = basisText.trim() ? basisText : document;
+    out[`${prefix}_ФИО`]          = personName;
+    out[`${prefix}_Должность`]    = personPosition;
     out[`${prefix}_Документ`]     = document;
 
     // Layer 2 — existing template bookmarks
-    const bm = ROLE_BOOKMARK_MAP[item.role];
+    const bm = ROLE_BOOKMARK_MAP[role];
     if (bm) {
-      if (bm.positionField) out[bm.positionField] = d.responsiblePersonPosition ?? "";
-      if (bm.nameField)     out[bm.nameField]     = d.responsiblePersonName ?? "";
+      if (bm.positionField) out[bm.positionField] = personPosition;
+      if (bm.nameField)     out[bm.nameField]     = personName;
       if (bm.combinedField) {
-        const pos  = d.responsiblePersonPosition?.trim() ?? "";
-        const name = d.responsiblePersonName?.trim() ?? "";
-        out[bm.combinedField] = [pos, name].filter(Boolean).join(" ");
+        out[bm.combinedField] = [personPosition.trim(), personName.trim()].filter(Boolean).join(" ");
       }
     }
   }

@@ -1,4 +1,5 @@
 import { Router, Request, Response } from "express";
+import { serverError } from "../middleware/errorHandler";
 import {
   listContacts,
   createContact,
@@ -13,7 +14,7 @@ router.get("/", (_req: Request, res: Response) => {
   try {
     res.json(listContacts());
   } catch (err) {
-    res.status(500).json({ error: "Ошибка загрузки справочника", detail: String(err) });
+    serverError(res, err, "Ошибка загрузки справочника");
   }
 });
 
@@ -26,7 +27,7 @@ router.post("/", (req: Request, res: Response) => {
   try {
     res.status(201).json(createContact(req.body));
   } catch (err) {
-    res.status(500).json({ error: "Ошибка создания записи", detail: String(err) });
+    serverError(res, err, "Ошибка создания записи");
   }
 });
 
@@ -44,7 +45,7 @@ router.put("/:id", (req: Request, res: Response) => {
     }
     res.json(updated);
   } catch (err) {
-    res.status(500).json({ error: "Ошибка обновления записи", detail: String(err) });
+    serverError(res, err, "Ошибка обновления записи");
   }
 });
 
@@ -57,7 +58,7 @@ router.delete("/:id", (req: Request, res: Response) => {
     }
     res.json({ deleted: true });
   } catch (err) {
-    res.status(500).json({ error: "Ошибка удаления записи", detail: String(err) });
+    serverError(res, err, "Ошибка удаления записи");
   }
 });
 

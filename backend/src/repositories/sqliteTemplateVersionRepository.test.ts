@@ -49,4 +49,17 @@ describe("SqliteTemplateVersionRepository", () => {
     expect(repo.getLatestByCode("НЕТ_ТАКОГО")).toBeUndefined();
     expect(repo.listByCode("НЕТ_ТАКОГО")).toEqual([]);
   });
+
+  /**
+   * uploadedAt has millisecond resolution, so two uploads in the same tick tie.
+   * Insertion order decides — otherwise "latest", which every generation reads,
+   * is whichever row SQLite happens to return first.
+   */
+  it("breaks an identical-timestamp tie by insertion order", () => {
+    const sameInstant = "2026-07-01T10:00:00.000Z";
+    repo.create(sample({ id: "first", uploadedAt: sameInstant }));
+    repo.create(sample({ id: "second", uploadedAt: sameInstant }));
+    expect(repo.getLatestByCode("АОСР")?.id).toBe("second");
+    expect(repo.listByCode("АОСР").map((v) => v.id)).toEqual(["second", "first"]);
+  });
 });

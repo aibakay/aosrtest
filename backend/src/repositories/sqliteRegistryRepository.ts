@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import type { RegistryRepository } from "./registryRepository";
+import type { RegistryRepository, MutateResult } from "./registryRepository";
 import type { Registry } from "../types";
 import { getDb } from "../db";
 
@@ -77,5 +77,32 @@ export class SqliteRegistryRepository implements RegistryRepository {
   remove(id: string): boolean {
     const result = this.db.prepare("DELETE FROM registries WHERE id = ?").run(id);
     return result.changes > 0;
+  }
+
+  mutate(id: string, mutator: (current: Registry) => Partial<Registry> | null): MutateResult {
+    // better-sqlite3 transactions are synchronous, so the read and the write
+    // cannot be interleaved with another request. `.immediate` takes the write
+    // lock up front, which also keeps this correct if a second process (the
+    // JSON migration script) ever touches the same file.
+    const run = this.db.transaction((): MutateResult => {
+      const current = this.getById(id);
+      if (!current) return { status: "missing" };
+
+      const patch = mutator(current);
+      if (patch === null) return { status: "aborted" };
+
+      const updated: Registry = { ...current, ...patch, id };
+      this.db
+        .prepare(
+          `UPDATE registries SET
+            name = @name, objectName = @objectName, objectFields = @objectFields,
+            createdAt = @createdAt, items = @items
+           WHERE id = @id`
+        )
+        .run(recordToRow(updated));
+      return { status: "ok", registry: updated };
+    });
+
+    return run.immediate();
   }
 }

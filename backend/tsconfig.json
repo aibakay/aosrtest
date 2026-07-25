@@ -10,6 +10,9 @@
     "skipLibCheck": true,
     "resolveJsonModule": true
   },
+  // Everything, tests included — this is what editors and `tsc --noEmit` use,
+  // so test files stay type-checked. The production build uses
+  // tsconfig.build.json, which drops them from the emitted output.
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist"]
 }

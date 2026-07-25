@@ -1,5 +1,7 @@
-import { Router, Request, Response } from "express";
+import { Router, Request, Response, NextFunction } from "express";
+import { serverError } from "../middleware/errorHandler";
 import { randomUUID } from "crypto";
+import { HttpError } from "../middleware/httpError";
 import multer from "multer";
 import { registryRepository } from "../repositories/registryRepository";
 import type { Registry, ActEntry, RegistryInput, ActEntryInput, ValidationError } from "../types";
@@ -7,7 +9,7 @@ import { generateDocument } from "../services/generatorService";
 import { createRegistryDocx } from "../services/registryDocxService";
 import { createRegistryExcel } from "../services/registryExcelService";
 import { parseImportWorkbook } from "../services/registryExcelImportService";
-import { validate } from "../services/validationService";
+import { validate, sanitizeFieldValues } from "../services/validationService";
 import { isValidTemplateCode, loadTemplates } from "../services/templateService";
 import { findActNumberField, suggestNextActNumber } from "../services/actNumberingService";
 import {
@@ -44,15 +46,20 @@ router.get("/:id", (req: Request, res: Response) => {
 });
 
 router.post("/", (req: Request, res: Response) => {
-  const body = req.body as Partial<RegistryInput>;
-  if (!body.name?.trim()) {
+  const body = (req.body ?? {}) as Partial<RegistryInput>;
+  if (typeof body.name !== "string" || !body.name.trim()) {
     return res.status(400).json({ error: "Поле name обязательно" });
   }
+  // objectFields is copied into every act of this registry, so an unusable
+  // value here would break generation for all of them, not just this request.
+  const { data: objectFields, errors } = sanitizeFieldValues(body.objectFields, "objectFields");
+  if (errors.length > 0) return res.status(400).json({ errors });
+
   const record: Registry = {
     id: randomUUID(),
     name: body.name.trim(),
-    objectName: body.objectName?.trim() ?? "",
-    objectFields: body.objectFields ?? {},
+    objectName: typeof body.objectName === "string" ? body.objectName.trim() : "",
+    objectFields,
     createdAt: new Date().toISOString(),
     items: [],
   };
@@ -61,11 +68,25 @@ router.post("/", (req: Request, res: Response) => {
 });
 
 router.put("/:id", (req: Request, res: Response) => {
-  const body = req.body as Partial<RegistryInput>;
+  const body = (req.body ?? {}) as Partial<RegistryInput>;
+
+  // POST refuses a blank name; PUT must too, or the registry ends up nameless
+  // and its export filenames fall back to the generic "реестр".
+  if (body.name !== undefined && (typeof body.name !== "string" || !body.name.trim())) {
+    return res.status(400).json({ error: "Поле name не может быть пустым" });
+  }
+
+  let objectFields: Record<string, string> | undefined;
+  if (body.objectFields !== undefined) {
+    const sanitized = sanitizeFieldValues(body.objectFields, "objectFields");
+    if (sanitized.errors.length > 0) return res.status(400).json({ errors: sanitized.errors });
+    objectFields = sanitized.data;
+  }
+
   const updated = registryRepository.update(req.params.id, {
-    ...(body.name !== undefined && { name: body.name }),
-    ...(body.objectName !== undefined && { objectName: body.objectName }),
-    ...(body.objectFields !== undefined && { objectFields: body.objectFields }),
+    ...(body.name !== undefined && { name: body.name.trim() }),
+    ...(body.objectName !== undefined && { objectName: String(body.objectName ?? "") }),
+    ...(objectFields !== undefined && { objectFields }),
   });
   if (!updated) return res.status(404).json({ error: "Реестр не найден" });
   res.json(updated);
@@ -79,68 +100,90 @@ router.delete("/:id", (req: Request, res: Response) => {
 
 // ── Acts (items) ─────────────────────────────────────────────────────────
 
-router.post("/:id/acts", (req: Request, res: Response) => {
-  const reg = registryRepository.getById(req.params.id);
-  if (!reg) return res.status(404).json({ error: "Реестр не найден" });
-
-  const body = req.body as Partial<ActEntryInput>;
-  if (!body.templateCode?.trim()) {
+router.post("/:id/acts", (req: Request, res: Response, next: NextFunction) => {
+  const body = (req.body ?? {}) as Partial<ActEntryInput>;
+  if (typeof body.templateCode !== "string" || !body.templateCode.trim()) {
     return res.status(400).json({ error: "Поле templateCode обязательно" });
   }
-  if (!isValidTemplateCode(body.templateCode.trim())) {
-    return res.status(400).json({ error: `Неизвестный тип документа: ${body.templateCode}` });
+  const templateCode = body.templateCode.trim();
+  if (!isValidTemplateCode(templateCode)) {
+    return res.status(400).json({ error: `Неизвестный тип документа: ${templateCode}` });
   }
 
-  const data = { ...(reg.objectFields ?? {}), ...(body.data ?? {}) };
-  const errors = validate({ templateCode: body.templateCode.trim(), data });
-  if (errors.length > 0) {
-    return res.status(400).json({ errors });
+  const sanitized = sanitizeFieldValues(body.data, "data");
+  if (sanitized.errors.length > 0) {
+    return res.status(400).json({ errors: sanitized.errors });
   }
 
-  const act: ActEntry = {
-    id: randomUUID(),
-    templateCode: body.templateCode.trim(),
-    // Object-level requisites (Объект/Стороны) fill gaps; explicit act data wins.
-    data,
-    orderDirectives: body.orderDirectives ?? [],
-    createdAt: new Date().toISOString(),
-  };
+  try {
+    const result = registryRepository.mutate(req.params.id, (current) => {
+      // Merge and validate against the registry as it is right now: another
+      // request may have changed objectFields since this handler started.
+      const data = { ...current.objectFields, ...sanitized.data };
+      const errors = validate({ templateCode, data });
+      if (errors.length > 0) throw new HttpError(400, { errors });
 
-  const updated = registryRepository.update(req.params.id, {
-    items: [...reg.items, act],
-  });
-  res.status(201).json(updated);
+      const act: ActEntry = {
+        id: randomUUID(),
+        templateCode,
+        // Object-level requisites (Объект/Стороны) fill gaps; explicit act data wins.
+        data,
+        orderDirectives: body.orderDirectives ?? [],
+        createdAt: new Date().toISOString(),
+      };
+      return { items: [...current.items, act] };
+    });
+
+    if (result.status !== "ok") return res.status(404).json({ error: "Реестр не найден" });
+    res.status(201).json(result.registry);
+  } catch (err) {
+    next(err);
+  }
 });
 
-router.put("/:id/acts/:actId", (req: Request, res: Response) => {
-  const reg = registryRepository.getById(req.params.id);
-  if (!reg) return res.status(404).json({ error: "Реестр не найден" });
-
-  const body = req.body as Partial<ActEntryInput>;
-  const idx = reg.items.findIndex((a) => a.id === req.params.actId);
-  if (idx === -1) return res.status(404).json({ error: "Акт не найден" });
+router.put("/:id/acts/:actId", (req: Request, res: Response, next: NextFunction) => {
+  const body = (req.body ?? {}) as Partial<ActEntryInput>;
 
   if (body.templateCode !== undefined && !isValidTemplateCode(body.templateCode)) {
     return res.status(400).json({ error: `Неизвестный тип документа: ${body.templateCode}` });
   }
 
-  const updatedAct: ActEntry = {
-    ...reg.items[idx],
-    ...(body.templateCode !== undefined && { templateCode: body.templateCode }),
-    ...(body.data !== undefined && { data: { ...(reg.objectFields ?? {}), ...body.data } }),
-    ...(body.orderDirectives !== undefined && { orderDirectives: body.orderDirectives }),
-  };
-
-  const errors = validate({ templateCode: updatedAct.templateCode, data: updatedAct.data });
-  if (errors.length > 0) {
-    return res.status(400).json({ errors });
+  let sanitizedData: Record<string, string> | undefined;
+  if (body.data !== undefined) {
+    const sanitized = sanitizeFieldValues(body.data, "data");
+    if (sanitized.errors.length > 0) {
+      return res.status(400).json({ errors: sanitized.errors });
+    }
+    sanitizedData = sanitized.data;
   }
 
-  const newItems = [...reg.items];
-  newItems[idx] = updatedAct;
+  try {
+    const result = registryRepository.mutate(req.params.id, (current) => {
+      const idx = current.items.findIndex((a) => a.id === req.params.actId);
+      if (idx === -1) throw new HttpError(404, { error: "Акт не найден" });
 
-  const updated = registryRepository.update(req.params.id, { items: newItems });
-  res.json(updated);
+      const updatedAct: ActEntry = {
+        ...current.items[idx],
+        ...(body.templateCode !== undefined && { templateCode: body.templateCode }),
+        ...(sanitizedData !== undefined && {
+          data: { ...current.objectFields, ...sanitizedData },
+        }),
+        ...(body.orderDirectives !== undefined && { orderDirectives: body.orderDirectives }),
+      };
+
+      const errors = validate({ templateCode: updatedAct.templateCode, data: updatedAct.data });
+      if (errors.length > 0) throw new HttpError(400, { errors });
+
+      const items = [...current.items];
+      items[idx] = updatedAct;
+      return { items };
+    });
+
+    if (result.status !== "ok") return res.status(404).json({ error: "Реестр не найден" });
+    res.json(result.registry);
+  } catch (err) {
+    next(err);
+  }
 });
 
 // ── Act numbering & duplication ───────────────────────────────────────────
@@ -162,33 +205,40 @@ router.get("/:id/next-act-number", (req: Request, res: Response) => {
   res.json({ field, value: suggestNextActNumber(reg.items, templateCode, field) });
 });
 
-router.post("/:id/acts/:actId/duplicate", (req: Request, res: Response) => {
-  const reg = registryRepository.getById(req.params.id);
-  if (!reg) return res.status(404).json({ error: "Реестр не найден" });
+router.post("/:id/acts/:actId/duplicate", (req: Request, res: Response, next: NextFunction) => {
+  // Fixed up front so the route can report it after the transaction commits.
+  const newActId = randomUUID();
 
-  const source = reg.items.find((a) => a.id === req.params.actId);
-  if (!source) return res.status(404).json({ error: "Акт не найден" });
+  try {
+    const result = registryRepository.mutate(req.params.id, (current) => {
+      const source = current.items.find((a) => a.id === req.params.actId);
+      if (!source) throw new HttpError(404, { error: "Акт не найден" });
 
-  const template = loadTemplates().find((t) => t.code === source.templateCode);
-  const field = template ? findActNumberField(template.fields) : null;
+      const template = loadTemplates().find((t) => t.code === source.templateCode);
+      const field = template ? findActNumberField(template.fields) : null;
 
-  const data = { ...source.data };
-  if (field) {
-    data[field] = suggestNextActNumber(reg.items, source.templateCode, field);
+      const data = { ...source.data };
+      if (field) {
+        // Numbering must see the committed item list, or two duplicates
+        // issued at once would both claim the same next number.
+        data[field] = suggestNextActNumber(current.items, source.templateCode, field);
+      }
+
+      const duplicate: ActEntry = {
+        id: newActId,
+        templateCode: source.templateCode,
+        data,
+        orderDirectives: source.orderDirectives ? [...source.orderDirectives] : [],
+        createdAt: new Date().toISOString(),
+      };
+      return { items: [...current.items, duplicate] };
+    });
+
+    if (result.status !== "ok") return res.status(404).json({ error: "Реестр не найден" });
+    res.status(201).json({ registry: result.registry, newActId });
+  } catch (err) {
+    next(err);
   }
-
-  const duplicate: ActEntry = {
-    id: randomUUID(),
-    templateCode: source.templateCode,
-    data,
-    orderDirectives: source.orderDirectives ? [...source.orderDirectives] : [],
-    createdAt: new Date().toISOString(),
-  };
-
-  const updated = registryRepository.update(req.params.id, {
-    items: [...reg.items, duplicate],
-  });
-  res.status(201).json({ registry: updated, newActId: duplicate.id });
 });
 
 // ── Batch generate: all acts + registry table → ZIP ──────────────────────
@@ -258,8 +308,7 @@ router.post("/:id/generate", async (req: Request, res: Response) => {
     setDownloadHeaders(res, zipName, ZIP_CONTENT_TYPE);
     res.send(zipBuffer);
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "Ошибка генерации реестра", detail: String(err) });
+    serverError(res, err, "Ошибка генерации реестра");
   }
 });
 
@@ -275,8 +324,7 @@ router.get("/:id/export-excel", async (req: Request, res: Response) => {
     setDownloadHeaders(res, `${safeRegName}.xlsx`, XLSX_CONTENT_TYPE);
     res.send(buffer);
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "Ошибка экспорта реестра в Excel", detail: String(err) });
+    serverError(res, err, "Ошибка экспорта реестра в Excel");
   }
 });
 
@@ -302,49 +350,65 @@ router.post("/:id/import-excel", uploadXlsx.single("file"), async (req: Request,
       return res.status(400).json({ error: "В файле нет ни одной заполненной строки с данными" });
     }
 
-    const newActs: ActEntry[] = [];
     const skipped: Array<{ row: number; errors: ValidationError[] }> = [];
+    let added = 0;
 
-    for (const { row, data: rowData } of rows) {
-      // Object-level requisites (Объект/Стороны) fill gaps; explicit row data wins —
-      // same precedence as adding a single act by hand.
-      const data = { ...(reg.objectFields ?? {}), ...rowData };
-      const errors = validate({ templateCode, data });
-      if (errors.length > 0) {
-        skipped.push({ row, errors });
-        continue;
+    // Parsing the workbook is async, so the registry read at the top of this
+    // handler is already stale by now — build and validate the new acts
+    // against the state inside the transaction.
+    const result = registryRepository.mutate(req.params.id, (current) => {
+      skipped.length = 0;
+      const newActs: ActEntry[] = [];
+
+      for (const { row, data: rowData } of rows) {
+        // Object-level requisites (Объект/Стороны) fill gaps; explicit row data wins —
+        // same precedence as adding a single act by hand.
+        const data = { ...current.objectFields, ...rowData };
+        const errors = validate({ templateCode, data });
+        if (errors.length > 0) {
+          skipped.push({ row, errors });
+          continue;
+        }
+        newActs.push({
+          id: randomUUID(),
+          templateCode,
+          data,
+          orderDirectives: [],
+          createdAt: new Date().toISOString(),
+        });
       }
-      newActs.push({
-        id: randomUUID(),
-        templateCode,
-        data,
-        orderDirectives: [],
-        createdAt: new Date().toISOString(),
-      });
+
+      added = newActs.length;
+      if (newActs.length === 0) return null; // nothing to write, keep the row as is
+      return { items: [...current.items, ...newActs] };
+    });
+
+    if (result.status === "missing") {
+      return res.status(404).json({ error: "Реестр не найден" });
     }
+    const registry = result.status === "ok" ? result.registry : registryRepository.getById(req.params.id);
 
-    const updated =
-      newActs.length > 0
-        ? registryRepository.update(req.params.id, { items: [...reg.items, ...newActs] })
-        : reg;
-
-    res.json({ added: newActs.length, skipped, unmatchedHeaders, registry: updated });
+    res.json({ added, skipped, unmatchedHeaders, registry });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : "Ошибка импорта из Excel" });
   }
 });
 
-router.delete("/:id/acts/:actId", (req: Request, res: Response) => {
-  const reg = registryRepository.getById(req.params.id);
-  if (!reg) return res.status(404).json({ error: "Реестр не найден" });
+router.delete("/:id/acts/:actId", (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const result = registryRepository.mutate(req.params.id, (current) => {
+      const items = current.items.filter((a) => a.id !== req.params.actId);
+      if (items.length === current.items.length) {
+        throw new HttpError(404, { error: "Акт не найден" });
+      }
+      return { items };
+    });
 
-  const newItems = reg.items.filter((a) => a.id !== req.params.actId);
-  if (newItems.length === reg.items.length) {
-    return res.status(404).json({ error: "Акт не найден" });
+    if (result.status !== "ok") return res.status(404).json({ error: "Реестр не найден" });
+    res.json(result.registry);
+  } catch (err) {
+    next(err);
   }
-
-  const updated = registryRepository.update(req.params.id, { items: newItems });
-  res.json(updated);
 });
 
 export default router;

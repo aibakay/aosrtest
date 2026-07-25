@@ -1,4 +1,5 @@
 import { Router, Request, Response } from "express";
+import { serverError } from "../middleware/errorHandler";
 import {
   listDirectives,
   getActiveOn,
@@ -16,7 +17,7 @@ router.get("/", (_req: Request, res: Response) => {
   try {
     res.json(listDirectives());
   } catch (err) {
-    res.status(500).json({ error: "Ошибка загрузки списка", detail: String(err) });
+    serverError(res, err, "Ошибка загрузки списка");
   }
 });
 
@@ -30,7 +31,7 @@ router.get("/active", (req: Request, res: Response) => {
   try {
     res.json(getActiveOn(date));
   } catch (err) {
-    res.status(500).json({ error: "Ошибка подбора документов", detail: String(err) });
+    serverError(res, err, "Ошибка подбора документов");
   }
 });
 
@@ -44,7 +45,7 @@ router.post("/", (req: Request, res: Response) => {
   try {
     res.status(201).json(createDirective(req.body));
   } catch (err) {
-    res.status(500).json({ error: "Ошибка создания записи", detail: String(err) });
+    serverError(res, err, "Ошибка создания записи");
   }
 });
 
@@ -63,7 +64,7 @@ router.put("/:id", (req: Request, res: Response) => {
     }
     res.json(updated);
   } catch (err) {
-    res.status(500).json({ error: "Ошибка обновления записи", detail: String(err) });
+    serverError(res, err, "Ошибка обновления записи");
   }
 });
 
@@ -88,7 +89,7 @@ router.delete("/:id", (req: Request, res: Response) => {
     }
     res.json(updated);
   } catch (err) {
-    res.status(500).json({ error: "Ошибка удаления записи", detail: String(err) });
+    serverError(res, err, "Ошибка удаления записи");
   }
 });
 

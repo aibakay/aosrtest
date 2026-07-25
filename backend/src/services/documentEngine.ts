@@ -35,13 +35,36 @@ export function setDownloadHeaders(res: Response, fileName: string, contentType:
 }
 
 /**
+ * Cap for the encoded X-Skipped-Fields value. Proxies commonly refuse a
+ * response whose headers exceed 8 KB in total (nginx, Node's own
+ * --max-http-header-size default is 16 KB) — a large registry where many acts
+ * skipped fields could reach that and turn a perfectly good ZIP into a failed
+ * request. Staying well under keeps the warning best-effort but harmless.
+ */
+const SKIPPED_HEADER_LIMIT = 4096;
+
+/**
  * X-Skipped-Fields header carrying bookmarks that exist in a template but
  * couldn't be filled — either a flat list (single doc) or a per-act map
  * (batch) — read by the frontend to show a "some fields were skipped" warning.
+ *
+ * The document itself is the deliverable, so if the warning doesn't fit it is
+ * truncated to a `{ truncated, count }` marker rather than dropped entirely:
+ * the frontend still tells the user to check the documents by hand.
  */
 export function setSkippedFieldsHeader(
   res: Response,
   value: string[] | Record<string, string[]>
 ): void {
-  res.setHeader("X-Skipped-Fields", encodeURIComponent(JSON.stringify(value)));
+  const encoded = encodeURIComponent(JSON.stringify(value));
+  if (encoded.length <= SKIPPED_HEADER_LIMIT) {
+    res.setHeader("X-Skipped-Fields", encoded);
+    return;
+  }
+
+  const count = Array.isArray(value) ? value.length : Object.keys(value).length;
+  res.setHeader(
+    "X-Skipped-Fields",
+    encodeURIComponent(JSON.stringify({ truncated: true, count }))
+  );
 }

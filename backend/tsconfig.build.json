@@ -1,0 +1,9 @@
+{
+  // Production build only. Tests are excluded for two reasons: they would be
+  // emitted into dist/ alongside the server, and compiling them requires
+  // vitest's types — which makes `npm run build` fail on an install without
+  // devDependencies (npm ci --omit=dev). Type-checking of tests still happens
+  // via the root tsconfig.json (`npm run typecheck`).
+  "extends": "./tsconfig.json",
+  "exclude": ["node_modules", "dist", "src/**/*.test.ts"]
+}

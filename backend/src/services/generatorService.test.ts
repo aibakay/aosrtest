@@ -2,6 +2,17 @@ import { describe, it, expect } from "vitest";
 import PizZip from "pizzip";
 import { generateDocument } from "./generatorService";
 
+/** Text actually rendered inside a bookmark range of a generated document. */
+function bookmarkText(xml: string, name: string): string {
+  const nameIdx = xml.indexOf(`w:name="${name}"`);
+  if (nameIdx === -1) throw new Error(`bookmark ${name} not found`);
+  const startIdx = xml.lastIndexOf("<w:bookmarkStart", nameIdx);
+  const id = /w:id="(\d+)"/.exec(xml.slice(startIdx, nameIdx))?.[1];
+  const endIdx = xml.indexOf(`<w:bookmarkEnd w:id="${id}"/>`, startIdx);
+  const segment = xml.slice(startIdx, endIdx);
+  return [...segment.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)].map((m) => m[1]).join("");
+}
+
 describe("generateDocument (integration)", () => {
   it("fills bookmarks including the split act-date fields", async () => {
     const { buffer, fileName, skippedFields } = await generateDocument({
@@ -58,6 +69,27 @@ describe("generateDocument (integration)", () => {
         },
       ],
     });
+    expect(skippedFields).toBeUndefined();
+  });
+
+  /**
+   * Regression: these bookmarks are stored split across several runs in the
+   * real АОСР.docx, and only the first run used to be written — the finished
+   * document said "Главный инженер_Г" and "1. Паспорт №1риложения".
+   * toContain() cannot catch that, so assert the exact rendered text.
+   */
+  it("leaves no placeholder fragments in bookmarks split across runs", async () => {
+    const { buffer, skippedFields } = await generateDocument({
+      templateCode: "АОСР",
+      data: {
+        Наименование_объекта: "Объект",
+        Должность_Г: "Главный инженер",
+        приложения: "Паспорт №1",
+      },
+    });
+    const xml = new PizZip(buffer).file("word/document.xml")!.asText();
+    expect(bookmarkText(xml, "Должность_Г")).toBe("Главный инженер");
+    expect(bookmarkText(xml, "приложения")).toBe("1. Паспорт №1");
     expect(skippedFields).toBeUndefined();
   });
 

@@ -3,3 +3,9 @@
 # toolchain — neither is present in the base Node image by default.
 [phases.setup]
 nixPkgs = ["...", "python3", "gcc", "gnumake"]
+
+# Compile TypeScript once, at build time. This used to run from railway.json's
+# startCommand, so every container start (including every restart and every
+# autoscale event) paid for a full tsc run before the server came up.
+[phases.build]
+cmds = ["npm run build"]

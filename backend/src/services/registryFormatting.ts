@@ -18,7 +18,12 @@ export function actDate(act: ActEntry): string {
   if (!raw) return "";
   const d = new Date(raw);
   if (isNaN(d.getTime())) return raw;
+  // Date-only ISO strings ("YYYY-MM-DD") parse as UTC midnight per spec, so
+  // formatting in the server's local zone shifts the calendar date back a day
+  // west of UTC — the registry would list a date the act itself doesn't carry.
+  // templateService.splitDate() reads these with UTC getters for the same reason.
   return d.toLocaleDateString("ru-RU", {
+    timeZone: "UTC",
     day: "2-digit",
     month: "2-digit",
     year: "numeric",

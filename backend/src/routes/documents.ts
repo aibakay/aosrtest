@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
+import { serverError } from "../middleware/errorHandler";
 import { GenerateRequest } from "../types";
-import { validate } from "../services/validationService";
+import { validate, sanitizeFieldValues } from "../services/validationService";
 import { generateDocument } from "../services/generatorService";
 import { convertDocxToPdf } from "../services/pdfService";
 import {
@@ -18,13 +19,22 @@ const router = Router();
 router.post("/generate", async (req: Request, res: Response) => {
   try {
     const body = req.body as GenerateRequest;
-    const errors = validate(body);
+
+    const { data, errors: dataErrors } = sanitizeFieldValues(body?.data);
+    if (dataErrors.length > 0) {
+      res.status(400).json({ errors: dataErrors });
+      return;
+    }
+
+    const request: GenerateRequest = { ...body, data };
+    const errors = validate(request);
     if (errors.length > 0) {
       res.status(400).json({ errors });
       return;
     }
 
-    const { buffer, fileName, registryBuffer, registryFileName, skippedFields } = await generateDocument(body);
+    const { buffer, fileName, registryBuffer, registryFileName, skippedFields } =
+      await generateDocument(request);
 
     if (skippedFields?.length) {
       setSkippedFieldsHeader(res, skippedFields);
@@ -63,8 +73,7 @@ router.post("/generate", async (req: Request, res: Response) => {
       res.send(buffer);
     }
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "Ошибка генерации документа", detail: String(err) });
+    serverError(res, err, "Ошибка генерации документа");
   }
 });
 
